@@ -62,7 +62,7 @@ impl Registry {
         Ok(Lease {
             path,
             info,
-            _lock: file,
+            lock: file,
         })
     }
 
@@ -134,7 +134,7 @@ fn clean(path: &Path) -> Result<()> {
 pub(crate) struct Lease {
     path: PathBuf,
     pub info: Info,
-    _lock: File,
+    lock: File,
 }
 
 impl Lease {
@@ -142,7 +142,16 @@ impl Lease {
         Registry::open()?.reserve(name, size)
     }
 
+    // A login manager can remove and recreate the runtime directory
+    // while an old process is exiting. Only touch the directory we locked.
+    fn still_owned(&self) -> Result<bool> {
+        let locked = self.lock.metadata()?;
+        let current = fs::symlink_metadata(&self.path)?;
+        Ok((current.dev(), current.ino()) == (locked.dev(), locked.ino()))
+    }
+
     pub fn publish(&self) -> Result<()> {
+        ensure!(self.still_owned()?, "session directory was replaced");
         let pending = self.path.join("pending");
         fs::write(&pending, serde_json::to_vec(&self.info)?)?;
         fs::rename(pending, self.path.join("ready")).context("publish session")
@@ -152,7 +161,9 @@ impl Lease {
 impl Drop for Lease {
     fn drop(&mut self) {
         // Keep the reservation until the compositor has released both listeners.
-        if let Ok(_registry) = Registry::at(self.path.parent().unwrap().to_owned()) {
+        if let Ok(_registry) = Registry::at(self.path.parent().unwrap().to_owned())
+            && self.still_owned().unwrap_or(false)
+        {
             let _ = clean(&self.path);
             let _ = fs::remove_dir(&self.path);
         }
@@ -223,6 +234,27 @@ mod tests {
         assert!(registry().get(&name).unwrap().is_none());
         let next = registry().reserve(name, VirtualSize::default()).unwrap();
         assert_ne!(first.socket, next.info.socket);
+    }
+
+    #[test]
+    fn previous_owner_cannot_overwrite_or_clean_a_recreated_session() {
+        let home = tempfile::tempdir().unwrap();
+        let registry = || Registry::at(home.path().join("registry")).unwrap();
+        let name: Name = "work".parse().unwrap();
+        let original = registry()
+            .reserve(name.clone(), VirtualSize::default())
+            .unwrap();
+        fs::remove_dir(&original.path).unwrap();
+        let replacement = registry()
+            .reserve(name.clone(), VirtualSize::default())
+            .unwrap();
+        replacement.publish().unwrap();
+        assert!(original.publish().is_err());
+        drop(original);
+        assert_eq!(
+            registry().get(&name).unwrap().unwrap().socket,
+            replacement.info.socket
+        );
     }
 
     #[test]
