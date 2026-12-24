@@ -1,4 +1,4 @@
-use std::{cell::RefCell, os::fd::OwnedFd, path::Path, rc::Rc};
+use std::{cell::RefCell, os::fd::OwnedFd, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, anyhow};
 use smithay::{
@@ -30,7 +30,10 @@ use smithay::{
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
-        calloop::{EventLoop, LoopHandle},
+        calloop::{
+            EventLoop, LoopHandle,
+            timer::{TimeoutAction, Timer},
+        },
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
         input::Libinput,
         rustix::fs::OFlags,
@@ -86,6 +89,8 @@ struct TtyBackend {
     needs_redraw: bool,
     /// Whether an idle render callback has already been queued.
     redraw_scheduled: bool,
+    /// Whether delayed frame callbacks for an empty frame are already queued.
+    callbacks_scheduled: bool,
 }
 
 /// Sets up libseat, the DRM output, input, and redraw event sources.
@@ -177,6 +182,7 @@ impl TtyOutput {
             session_active: session.is_active(),
             needs_redraw: false,
             redraw_scheduled: false,
+            callbacks_scheduled: false,
         }));
         let loop_handle = event_loop.handle();
 
@@ -446,27 +452,65 @@ impl TtyOutput {
         };
         if should_schedule {
             let backend = Rc::clone(backend);
+            let callback_handle = handle.clone();
             handle.insert_idle(move |state| {
-                if let Err(error) = backend.borrow_mut().render(state) {
-                    state.stop_with_error(error.context("render TTY output"));
+                let result = backend.borrow_mut().render(state);
+                match result {
+                    Ok(true) => Self::schedule_frame_callbacks(&callback_handle, &backend, state),
+                    Ok(false) => {}
+                    Err(error) => state.stop_with_error(error.context("render TTY output")),
                 }
             });
+        }
+    }
+
+    /// Paces clients after an empty frame, which has no pageflip to wait for.
+    fn schedule_frame_callbacks(
+        handle: &LoopHandle<'static, State>,
+        backend: &Rc<RefCell<TtyBackend>>,
+        state: &mut State,
+    ) {
+        let refresh = {
+            let mut backend = backend.borrow_mut();
+            if std::mem::replace(&mut backend.callbacks_scheduled, true) {
+                return;
+            }
+            // Millihertz, or zero when the mode does not report it.
+            backend
+                .output
+                .current_mode()
+                .and_then(|mode| u64::try_from(mode.refresh).ok())
+                .filter(|refresh| *refresh > 0)
+                .unwrap_or(60_000)
+        };
+        let timer = Timer::from_duration(Duration::from_micros(1_000_000_000 / refresh));
+        let backend = Rc::clone(backend);
+        if let Err(error) = handle.insert_source(timer, move |_, _, state| {
+            let output = {
+                let mut backend = backend.borrow_mut();
+                backend.callbacks_scheduled = false;
+                backend.output.clone()
+            };
+            state.send_frame_callbacks(&output);
+            TimeoutAction::Drop
+        }) {
+            state.stop_with_error(anyhow!("schedule frame callbacks: {error}"));
         }
     }
 }
 
 /// Renders the terminal and native surfaces to the physical output.
 impl TtyBackend {
-    /// Renders and queues a frame when the output is ready.
-    fn render(&mut self, state: &mut State) -> Result<()> {
+    /// Renders and queues a frame when the output is ready. Returns whether it was empty.
+    fn render(&mut self, state: &mut State) -> Result<bool> {
         self.redraw_scheduled = false;
         if !self.session_active {
             self.needs_redraw = true;
-            return Ok(());
+            return Ok(false);
         }
         if self.frame_pending {
             self.needs_redraw = true;
-            return Ok(());
+            return Ok(false);
         }
         self.needs_redraw = false;
 
@@ -747,14 +791,12 @@ impl TtyBackend {
             {
                 self.session_active = false;
                 self.needs_redraw = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(anyhow!("render DRM frame: {error:?}")),
         };
         if frame.is_empty {
-            drop(frame);
-            state.send_frame_callbacks(&self.output);
-            return Ok(());
+            return Ok(true);
         }
         if frame.needs_sync()
             && let smithay::backend::drm::compositor::PrimaryPlaneElement::Swapchain(element) =
@@ -774,11 +816,11 @@ impl TtyBackend {
                 // DRM master can be revoked before libseat delivers PauseSession.
                 self.session_active = false;
                 self.needs_redraw = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(anyhow!("queue DRM frame: {error:?}")),
         }
         self.frame_pending = true;
-        Ok(())
+        Ok(false)
     }
 }
