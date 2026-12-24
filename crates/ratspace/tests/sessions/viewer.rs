@@ -278,3 +278,42 @@ fn sessions_component_switches_and_closes_its_own_pane() {
             == 1
     });
 }
+
+#[test]
+fn restored_viewer_keeps_moved_floating_pane_and_layout() {
+    let home = Home::new();
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    let tap = |key| {
+        peer.key(key, true);
+        peer.key(key, false);
+    };
+    let leader = |key| {
+        peer.key(64, true);
+        tap(key);
+        peer.key(64, false);
+    };
+    leader(57); // N
+    let snapshot = || home.run(&["workspace", "snapshot"]);
+    until(|| snapshot()["panes"].as_array().unwrap().len() == 2);
+    leader(51); // backslash
+    leader(41); // F
+    leader(21); // =
+    leader(58); // M
+    tap(46); // L
+    tap(9); // Escape
+    until(|| snapshot()["panes"][1]["floating"] == true);
+    home.run(&["detach", "work"]);
+    let before = snapshot();
+    let saved = home.run(&["session", "save", "work"]);
+    assert_eq!(saved["saved"], "work");
+    home.run(&["session", "stop", "work"]);
+    let _peer = Viewer::attach(&home.run(&["open", "work"]));
+    let after = snapshot();
+    assert_eq!(before["tabs"], after["tabs"]);
+    assert_eq!(after["tabs"][0]["layout"], "master-stack");
+    assert_eq!(
+        before["panes"][1]["geometry"],
+        after["panes"][1]["geometry"]
+    );
+    assert_eq!(after["panes"][1]["floating"], true);
+}

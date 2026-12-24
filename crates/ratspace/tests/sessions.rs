@@ -1,6 +1,8 @@
 //! Exercise independent CLI invocations against real named compositors.
 #[path = "headless/client.rs"]
 mod client;
+#[path = "sessions/recovery.rs"]
+mod recovery;
 #[path = "sessions/viewer.rs"]
 mod viewer;
 
@@ -29,6 +31,7 @@ impl Home {
         cmd.current_dir(home)
             .env("HOME", home)
             .env("XDG_RUNTIME_DIR", home)
+            .env("XDG_STATE_HOME", home.join("state"))
             .env("XDG_CONFIG_HOME", home)
             .env("XDG_CONFIG_DIRS", home)
             .env("SHELL", "/bin/sh")
@@ -164,6 +167,8 @@ fn concurrent_open_reuses_one_live_shell_and_component_graph() {
     });
     home.run(&["session", "stop", "work"]);
     assert!(!socket.parent().unwrap().exists());
+    home.fails(&["session", "create", "work"]);
+    home.run(&["session", "forget", "work"]);
     let replacement = home.run(&["session", "create", "work", "--headless"]);
     assert_ne!(replacement["socket"], info["socket"]);
     assert_eq!(home.run(&["pane", "list"]).as_array().unwrap().len(), 1);

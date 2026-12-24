@@ -20,6 +20,7 @@ const FRAME_QUEUE: usize = 2;
 
 pub(super) struct Component {
     pub name: String,
+    pub file: Option<String>,
 
     pub scope: ratspace_component::workspace::Scope,
     focused: bool,
@@ -86,6 +87,7 @@ impl Component {
         let (frames, output) = host.output_channel(FRAME_QUEUE);
         let component = Self {
             name: name.to_owned(),
+            file: file.map(str::to_owned),
             scope,
             focused: false,
             child,

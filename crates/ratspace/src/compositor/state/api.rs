@@ -136,6 +136,7 @@ impl State {
         if info.attached == attached && (info.width, info.height) == self.output_size {
             return;
         }
+        self.schedule_save();
         info.attached = attached;
         (info.width, info.height) = self.output_size;
         self.api.session = Some(info.clone());
@@ -182,7 +183,26 @@ impl State {
                 "workspace focus is temporarily unavailable",
             ));
         }
+        if matches!(
+            request.method.as_str(),
+            "tab.focus"
+                | "pane.focus"
+                | "app.focus"
+                | "pane.run"
+                | "pane.close"
+                | "workspace.mode"
+                | "component.open"
+                | "component.connect"
+                | "component.disconnect"
+                | "component.scope"
+        ) {
+            self.schedule_save();
+        }
         match request.method.as_str() {
+            "session.save" => {
+                self.save_desktop(true)?;
+                Ok(json!({"saved":self.api.session.as_ref().map(|info| &info.name)}))
+            }
             "session.get" => Ok(json!(self.api.session)),
             "session.detach" => {
                 if self.api.session.is_none() {
@@ -202,12 +222,16 @@ impl State {
                 {
                     return Err(RpcError::not_found("session"));
                 }
+                self.save_desktop(true)?;
                 Ok(json!({"stopping": name}))
             }
             "ping" => Ok(json!({"version": 1})),
             "api.list" => Ok(json!([
                 {"method":"ping", "description":"Check the API version"},
                 {"method":"api.list", "description":"List API methods"},
+                {"method":"session.save", "description":"Save this desktop to disk"},
+                {"method":"session.saved", "description":"List saved desktop names"},
+                {"method":"session.forget", "description":"Forget a stopped desktop by name"},
                 {"method":"session.list", "description":"List local named sessions"},
                 {"method":"session.create", "description":"Start a new local session"},
                 {"method":"session.open", "description":"Start or reuse a local session"},

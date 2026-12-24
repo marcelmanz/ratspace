@@ -2,6 +2,7 @@
 mod launch;
 pub(crate) mod picker;
 mod registry;
+pub(crate) mod store;
 pub(crate) mod wire;
 
 use std::{fmt, path::PathBuf, str::FromStr};

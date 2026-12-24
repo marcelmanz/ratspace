@@ -14,7 +14,7 @@ use crate::{compositor::Compositor, config::Config, output::headless::VirtualSiz
 
 const START_TIMEOUT: Duration = Duration::from_secs(4);
 
-pub(crate) fn launch(name: &Name, size: VirtualSize, reuse: bool) -> Result<Info> {
+pub(crate) fn launch(name: &Name, size: Option<VirtualSize>, reuse: bool) -> Result<Info> {
     let deadline = Instant::now() + START_TIMEOUT;
     if let Some(info) = registry::lookup(name)? {
         ensure!(reuse, "session '{name}' is already running");
@@ -38,10 +38,14 @@ pub(crate) fn launch(name: &Name, size: VirtualSize, reuse: bool) -> Result<Info
 
     let (reader, writer) = UnixStream::pair()?;
     reader.set_read_timeout(Some(START_TIMEOUT))?;
+    command.arg("host").arg(name.as_str());
+    if let Some(size) = size {
+        command.arg(format!("{}x{}", size.width, size.height));
+    }
+    if !reuse {
+        command.arg("--create");
+    }
     command
-        .arg("host")
-        .arg(name.as_str())
-        .arg(format!("{}x{}", size.width, size.height))
         .env_remove("RATSPACE_SOCKET")
         .env_remove("RATSPACE_PANE")
         .stdin(Stdio::null())
@@ -75,10 +79,10 @@ pub(crate) fn launch(name: &Name, size: VirtualSize, reuse: bool) -> Result<Info
 
 /// Runs only in the new process. The one-line startup reply never shares
 /// descriptors with the launching terminal, including its redirected stderr.
-pub(crate) fn host(name: Name, size: VirtualSize) -> Result<()> {
+pub(crate) fn host(name: Name, size: Option<VirtualSize>, create: bool) -> Result<()> {
     let run = || -> Result<()> {
         setsid().context("detach from the launching terminal")?;
-        Compositor::run_headless(&Config::load()?, size, Some(name), true)
+        Compositor::run_headless(&Config::load()?, size, Some(name), true, create)
     };
     if let Err(error) = run() {
         let _ = writeln!(

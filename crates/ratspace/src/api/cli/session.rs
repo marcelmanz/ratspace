@@ -39,6 +39,12 @@ pub(crate) struct Open {
 pub(crate) enum SessionCommand {
     /// Start a new named desktop in the background.
     Create(Start),
+    /// Flush this running desktop's checkpoint to disk.
+    Save { name: Name },
+    /// List checkpoints, including desktops that are currently stopped.
+    Saved,
+    /// Delete the checkpoint for a stopped desktop.
+    Forget { name: Name },
     /// List running named desktops.
     List,
     /// Print the API socket, Wayland display and virtual output size.
@@ -63,7 +69,7 @@ pub(super) fn open(options: Open, json: bool) -> Result<()> {
             name
         }
     };
-    let info = session::launch(&name, options.size.unwrap_or_default(), true)?;
+    let info = session::launch(&name, options.size, true)?;
     let tty = options.tty || crate::output::detect_tty();
     if options.headless || json || (!tty && !crate::output::has_display()) {
         return describe(&info, json);
@@ -145,10 +151,43 @@ fn stop(name: Name, json: bool) -> Result<()> {
 
 pub(super) fn run(command: SessionCommand, json: bool) -> Result<()> {
     match command {
-        SessionCommand::Create(options) => describe(
-            &session::launch(&options.name, options.size.unwrap_or_default(), false)?,
-            json,
-        ),
+        SessionCommand::Create(options) => {
+            describe(&session::launch(&options.name, options.size, false)?, json)
+        }
+        SessionCommand::Save { name } => {
+            let info = existing(&name)?;
+            let (result, _) = request(
+                UnixStream::connect(info.socket)?,
+                "session.save",
+                &serde_json::json!({}),
+            )?;
+            if json {
+                println!("{result}");
+            } else {
+                println!("Saved {name}");
+            }
+            Ok(())
+        }
+        SessionCommand::Saved => {
+            let saved = session::store::saved()?;
+            if json {
+                println!("{}", serde_json::to_string(&saved)?);
+            } else {
+                for name in saved {
+                    println!("{name}");
+                }
+            }
+            Ok(())
+        }
+        SessionCommand::Forget { name } => {
+            session::store::forget(name.clone())?;
+            if json {
+                println!("{}", serde_json::json!({"forgotten":name}));
+            } else {
+                println!("Forgot {name}");
+            }
+            Ok(())
+        }
         SessionCommand::List => {
             let sessions = session::list()?;
             if json {

@@ -7,6 +7,7 @@ mod host;
 mod layout;
 mod movement;
 mod pane;
+pub(crate) mod snapshot;
 
 use ratatui::layout::Rect;
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -118,7 +119,9 @@ impl MultiplexerAction {
 }
 
 /// Identifies a pane independently of its position in the layout tree.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Eq, Hash, Ord, PartialOrd, PartialEq, serde::Serialize, Deserialize,
+)]
 pub(crate) struct PaneId(usize);
 
 impl PaneId {
@@ -143,7 +146,7 @@ pub(crate) struct Multiplexer {
     active_tab: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, Deserialize)]
 pub(crate) enum LayoutMode {
     #[default]
     Bsp,
@@ -190,6 +193,7 @@ pub(crate) struct TabInfo<'a> {
     pub floating: &'a FxHashSet<PaneId>,
 }
 
+#[derive(Clone, serde::Serialize, Deserialize)]
 struct Tab {
     // The founding pane's slot is never reused, even if it moves or closes.
     id: PaneId,

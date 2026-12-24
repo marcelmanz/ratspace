@@ -136,6 +136,9 @@ impl State {
                 };
                 match output {
                     OutputPoll::Data(bytes) => {
+                        if chunks == 0 {
+                            self.schedule_save();
+                        }
                         chunks += 1;
                         let pane = self
                             .multiplexer
@@ -161,6 +164,7 @@ impl State {
                     }
                     OutputPoll::Empty => break,
                     OutputPoll::Closed => {
+                        self.schedule_save();
                         if component {
                             // Drop stale pointer grabs and restore focus just as for an explicit close.
                             self.finish_close_pane(pane_id)?;

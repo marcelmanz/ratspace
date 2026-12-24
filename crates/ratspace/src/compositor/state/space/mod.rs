@@ -10,6 +10,7 @@ use std::time::Instant;
 mod camera;
 mod layout;
 mod links;
+mod snapshot;
 mod view;
 
 /// Add space at each split without changing the size of the terminal screens.

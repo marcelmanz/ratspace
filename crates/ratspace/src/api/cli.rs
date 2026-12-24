@@ -58,7 +58,9 @@ pub(crate) enum Command {
     #[command(hide = true)]
     Host {
         name: crate::session::Name,
-        size: crate::output::headless::VirtualSize,
+        size: Option<crate::output::headless::VirtualSize>,
+        #[arg(long)]
+        create: bool,
     },
     /// Create or resume a local desktop. Omit NAME to pick a session.
     Open(session::Open),
@@ -238,7 +240,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     let mut params = json!({});
     let mut wait_timeout = None;
     let (method, target) = match command {
-        Command::Host { name, size } => return crate::session::host(name, size),
+        Command::Host { name, size, create } => return crate::session::host(name, size, create),
         Command::Open(start) => {
             if explicit_target {
                 bail!("pass the session name directly to open");

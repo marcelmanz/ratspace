@@ -43,6 +43,7 @@ use super::{input as compositor_input, pane_style::PaneStyle, renderer::Terminal
 
 mod api;
 mod bar;
+mod checkpoint;
 mod clipboard;
 mod close;
 mod focus;
@@ -124,6 +125,7 @@ pub(crate) struct State {
     /// Associates each application window with the pane active when it opened.
     window_panes: Vec<(WlSurface, PaneId)>,
     api: api::WorkspaceApi,
+    pub(super) checkpoints: Option<crate::session::store::Writer>,
     /// Panes waiting for their graphical applications to accept a close request.
     closing_panes: HashSet<PaneId>,
     /// Background cleanup for explicitly closed shells.
@@ -415,6 +417,7 @@ impl State {
             desktop: Space::default(),
             window_panes: Vec::new(),
             api: api::WorkspaceApi::default(),
+            checkpoints: None,
             closing_panes: HashSet::new(),
             pty_reapers: Vec::new(),
             app_focus: None,

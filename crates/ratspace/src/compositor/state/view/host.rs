@@ -166,6 +166,13 @@ impl State {
     }
 
     fn handle_viewer(&mut self, request: Request) -> Result<()> {
+        if matches!(
+            &request,
+            Request::Key { .. }
+                | Request::Pointer(Pointer::Button(_) | Pointer::Scroll(_) | Pointer::PinchEnd(_))
+        ) {
+            self.schedule_save();
+        }
         let attachment = self.attachment.as_mut().unwrap();
         match request {
             Request::Resize {
@@ -244,6 +251,9 @@ impl State {
         self.release_buttons();
         self.host_focus(false);
         self.remove_viewer_clipboard();
+        if let Some(writer) = &mut self.checkpoints {
+            writer.due = Some(std::time::Instant::now());
+        }
         let attachment = self.attachment.take().unwrap();
         let _ = attachment.socket.shutdown(Shutdown::Both);
         if let Some((handle, token)) = attachment.status {

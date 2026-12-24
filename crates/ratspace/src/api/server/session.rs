@@ -34,7 +34,14 @@ fn manage(request: &Request) -> Result<Value, RpcError> {
     if request.method == "session.list" {
         return Ok(json!(session::list()?));
     }
+    if request.method == "session.saved" {
+        return Ok(json!(session::store::saved()?));
+    }
     let name = name(request)?;
+    if request.method == "session.forget" {
+        session::store::forget(name.clone())?;
+        return Ok(json!({"forgotten":name}));
+    }
     let size = match request.params.get("size") {
         None => None,
         Some(Value::String(size)) => {

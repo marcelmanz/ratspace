@@ -3,7 +3,7 @@ use ratatui::layout::Rect;
 use super::PaneId;
 
 /// Axis along which a pane is divided.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum SplitAxis {
     /// Place panes beside each other.
     LeftRight,
@@ -58,11 +58,13 @@ impl SplitAxis {
 }
 
 /// Stores the recursive arrangement of panes.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct PaneLayout {
     root: Option<Node>,
 }
 
 /// A leaf identifies a pane and each branch splits its area into two parts.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 enum Node {
     Pane(PaneId),
     Split {
@@ -74,6 +76,21 @@ enum Node {
 }
 
 impl PaneLayout {
+    pub(super) fn valid_ratios(&self) -> bool {
+        fn valid(node: &Node) -> bool {
+            match node {
+                Node::Pane(_) => true,
+                Node::Split {
+                    ratio,
+                    first,
+                    second,
+                    ..
+                } => (0.0..=1.0).contains(ratio) && valid(first) && valid(second),
+            }
+        }
+        self.root.as_ref().is_some_and(valid)
+    }
+
     /// Reconstruct a split tree from the currently displayed tiled rectangles.
     pub(crate) fn from_rectangles(rectangles: &[(PaneId, Rect)], area: Rect) -> Option<Self> {
         fn build(rectangles: &[(PaneId, Rect)], area: Rect) -> Option<Node> {

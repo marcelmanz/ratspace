@@ -164,7 +164,11 @@ fn serve(stream: UnixStream, sender: channel::Sender<Dispatch>) -> Result<()> {
         Ok(request)
             if matches!(
                 request.method.as_str(),
-                "session.list" | "session.create" | "session.open"
+                "session.list"
+                    | "session.create"
+                    | "session.open"
+                    | "session.saved"
+                    | "session.forget"
             ) =>
         {
             session::handle(request)

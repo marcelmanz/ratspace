@@ -25,12 +25,7 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("--socket requires a command");
     }
     if cli.headless {
-        return Compositor::run_headless(
-            &Config::load()?,
-            cli.size.unwrap_or_default(),
-            cli.session,
-            cli.json,
-        );
+        return Compositor::run_headless(&Config::load()?, cli.size, cli.session, cli.json, false);
     }
     if cli.session.is_some() {
         anyhow::bail!(

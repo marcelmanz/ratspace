@@ -91,18 +91,37 @@ impl Compositor {
     /// Start a foreground workspace with no physical display or parent compositor.
     pub(crate) fn run_headless(
         config: &Config,
-        size: headless::VirtualSize,
+        size: Option<headless::VirtualSize>,
         name: Option<crate::session::Name>,
         json: bool,
+        create: bool,
     ) -> Result<()> {
-        let runtime = match name {
-            Some(name) => RuntimeDir::Named(crate::session::Lease::acquire(name, size)?),
-            None => RuntimeDir::create()?,
+        let (runtime, writer, saved) = if let Some(name) = name {
+            let mut lease = crate::session::Lease::acquire(name, size.unwrap_or_default())?;
+            let (writer, saved) = crate::session::store::Writer::open(&lease.info.name, create)?;
+            if size.is_none()
+                && let Some(desktop) = &saved
+            {
+                (lease.info.width, lease.info.height) = desktop.size;
+            }
+            (RuntimeDir::Named(lease), Some(writer), saved)
+        } else {
+            (RuntimeDir::create()?, None, None)
         };
+        let size = size
+            .or_else(|| saved.as_ref().map(|s| s.size()))
+            .unwrap_or_default();
         let mut compositor = Self::initialize(config, true, runtime)?;
+        compositor.state.checkpoints = writer;
         headless::init(&compositor.event_loop, &mut compositor.state, size)?;
         let mut compositor = compositor.finish(size.width, size.height, 1.0, config)?;
-        compositor.start_workspace()?;
+        let restored = match saved {
+            Some(desktop) => compositor.state.restore_desktop(desktop)?,
+            None => false,
+        };
+        if !restored {
+            compositor.start_workspace()?;
+        }
         if let RuntimeDir::Named(lease) = &compositor.runtime {
             State::listen_for_viewer(&compositor.event_loop, &lease.info)?;
             lease.publish()?;
@@ -202,12 +221,20 @@ impl Compositor {
                 self.state.publish_api_events();
                 next = Some(Instant::now() + Duration::from_millis(10));
             }
+            if let Some(due) = self.state.checkpoint_due()? {
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
         }
         Ok(())
     }
 
     fn run_loop(mut self) -> Result<()> {
-        let result = self.dispatch();
+        let result = self.dispatch().and_then(|()| {
+            if matches!(self.runtime, RuntimeDir::Named(_)) && self.state.failure.is_none() {
+                self.state.save_desktop(true)?;
+            }
+            Ok(())
+        });
 
         // Deliver every hangup before waiting for any child. Serial PTY
         // destructors otherwise add a separate grace period for each pane.
