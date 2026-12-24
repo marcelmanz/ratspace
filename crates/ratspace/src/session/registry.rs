@@ -120,7 +120,8 @@ fn clean(path: &Path) -> Result<()> {
         let name = entry.file_name();
         let name = name.to_string_lossy();
         let kind = entry.file_type()?;
-        if (kind.is_socket() && (name.starts_with("api-") || name.starts_with("wl-")))
+        if (kind.is_socket()
+            && (name.starts_with("api-") || name.starts_with("wl-") || name.starts_with("ui-")))
             || (kind.is_file()
                 && (matches!(&*name, "ready" | "pending")
                     || (name.starts_with("wl-") && name.ends_with(".lock"))))

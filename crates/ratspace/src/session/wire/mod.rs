@@ -1,0 +1,169 @@
+//! Private, versioned local viewer protocol. Each packet and its optional file
+//! descriptor arrive together. Pixels and clipboard text never go through JSON.
+mod pointer;
+pub(crate) use pointer::Pointer;
+
+use super::Info;
+use anyhow::{Context, Result, bail};
+use rustix::net::{
+    self, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, SocketAddrUnix, SocketFlags, SocketType,
+};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    io::{self, IoSlice, IoSliceMut},
+    mem::MaybeUninit,
+    os::{
+        fd::{BorrowedFd, OwnedFd},
+        unix::net::UnixStream,
+    },
+    time::Duration,
+};
+
+pub const VERSION: u32 = 1;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Request {
+    Resize { width: i32, height: i32, scale: f64 },
+    Ready,
+    Focus(bool),
+    Clipboard,
+    CapsLock(bool),
+    Key { code: u32, pressed: bool, time: u32 },
+    Pointer(Pointer),
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub enum Reply {
+    Hello(u32),
+    Busy,
+    Frame {
+        width: i32,
+        height: i32,
+        damage: [i32; 4],
+    },
+    Cursor(Option<String>),
+    ReadClipboard,
+    WriteClipboard,
+}
+
+fn socket() -> io::Result<OwnedFd> {
+    Ok(net::socket_with(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )?)
+}
+
+fn address(info: &Info) -> io::Result<SocketAddrUnix> {
+    let name = info.socket.file_name().unwrap().to_string_lossy();
+    Ok(SocketAddrUnix::new(
+        info.socket.with_file_name(name.replacen("api-", "ui-", 1)),
+    )?)
+}
+
+pub fn listen(info: &Info) -> Result<OwnedFd> {
+    let listener = socket()?;
+    let addr = address(info)?;
+    net::bind(&listener, &addr)?;
+    rustix::io::ioctl_fionbio(&listener, true)?;
+    net::listen(&listener, 8)?;
+    Ok(listener)
+}
+
+pub fn connect(info: &Info) -> Result<UnixStream> {
+    let fd = socket()?;
+    net::connect(&fd, &address(info)?).context("connect to session viewer socket")?;
+    let socket = UnixStream::from(fd);
+    socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+    match receive(&socket)?.0 {
+        Reply::Hello(VERSION) => {}
+        Reply::Busy => bail!("session '{}' already has a viewer", info.name),
+        _ => bail!("incompatible session viewer protocol"),
+    }
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
+pub fn send(
+    socket: &UnixStream,
+    packet: &impl Serialize,
+    fd: Option<BorrowedFd<'_>>,
+) -> io::Result<()> {
+    let bytes = serde_json::to_vec(packet)?;
+    let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut ancillary = SendAncillaryBuffer::new(&mut storage);
+    if fd.is_some() {
+        ancillary.push(SendAncillaryMessage::ScmRights(fd.as_slice()));
+    }
+    net::sendmsg(
+        socket,
+        &[IoSlice::new(&bytes)],
+        &mut ancillary,
+        SendFlags::NOSIGNAL | SendFlags::DONTWAIT,
+    )?;
+    Ok(())
+}
+
+pub fn receive<T: DeserializeOwned>(socket: &UnixStream) -> io::Result<(T, Option<OwnedFd>)> {
+    let mut bytes = [0; 1024];
+    let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+    let mut ancillary = RecvAncillaryBuffer::new(&mut storage);
+    let msg = net::recvmsg(
+        socket,
+        &mut [IoSliceMut::new(&mut bytes)],
+        &mut ancillary,
+        RecvFlags::CMSG_CLOEXEC,
+    )?;
+    if msg.bytes == 0 {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    if !msg
+        .flags
+        .intersection(net::ReturnFlags::TRUNC | net::ReturnFlags::CTRUNC)
+        .is_empty()
+    {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let fd = ancillary.drain().find_map(|msg| match msg {
+        RecvAncillaryMessage::ScmRights(mut fds) => fds.next(),
+        _ => None,
+    });
+    Ok((serde_json::from_slice(&bytes[..msg.bytes])?, fd))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, os::fd::AsFd};
+
+    #[test]
+    fn descriptors_belong_to_one_packet() {
+        let [a, b] = net::socketpair(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .map(|(a, b)| [UnixStream::from(a), UnixStream::from(b)])
+        .unwrap();
+        let file = tempfile::tempfile().unwrap();
+        file.set_len(27).unwrap();
+        send(&a, &Reply::Hello(VERSION), None).unwrap();
+        send(&a, &Reply::ReadClipboard, Some(file.as_fd())).unwrap();
+        assert!(matches!(
+            receive::<Reply>(&b).unwrap(),
+            (Reply::Hello(VERSION), None)
+        ));
+        let (Reply::ReadClipboard, Some(fd)) = receive(&b).unwrap() else {
+            panic!("missing descriptor")
+        };
+        assert_eq!(File::from(fd).metadata().unwrap().len(), 27);
+        drop(a);
+        assert_eq!(
+            receive::<Reply>(&b).unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
+}

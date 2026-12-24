@@ -1,6 +1,7 @@
 //! A live desktop belongs to one local compositor, independent of its callers.
 mod launch;
 mod registry;
+pub(crate) mod wire;
 
 use std::{fmt, path::PathBuf, str::FromStr};
 

@@ -2,6 +2,7 @@
 mod cursor;
 pub(crate) mod headless;
 mod scene;
+pub(crate) mod shared;
 #[cfg(feature = "tty")]
 mod tty;
 mod winit;
