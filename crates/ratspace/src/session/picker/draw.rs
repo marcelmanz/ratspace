@@ -15,10 +15,7 @@ impl Picker {
             return;
         }
         self.ui.sky(buf, self.tick);
-        let width = area
-            .width
-            .saturating_sub(if area.width >= 40 { 6 } else { 0 })
-            .min(60);
+        let width = area.width.saturating_sub(2).clamp(1, 60);
         let left = (area.width - width) / 2;
         let logo = width >= ui::logo_width() && area.height >= 17;
         let header = if area.height < 4 {
@@ -102,7 +99,7 @@ impl Picker {
                 None => "Create",
             };
             let mut hints = Vec::new();
-            if self.count() > 1 && width >= 33 {
+            if self.count() > 1 && width >= 40 {
                 hints.extend(["↑↓".fg(self.accent), " Select    ".fg(self.ui.muted)]);
             }
             if self.count() > 0 {
@@ -111,7 +108,10 @@ impl Picker {
                     format!(" {action}").fg(self.ui.muted),
                 ]);
             }
-            if width >= 23 {
+            if self.mode == Mode::Switch && !self.editing && width >= 49 {
+                hints.extend(["    n".fg(self.accent), " New".fg(self.ui.muted)]);
+            }
+            if width >= 27 {
                 hints.extend(["    Esc".fg(self.accent), " Cancel".fg(self.ui.muted)]);
             }
             let line = match &self.error {
@@ -154,6 +154,9 @@ impl Picker {
                 end -= 13;
                 buf.set_string(end + 1, row.y, "●", text.fg(dot));
                 buf.set_string(end + 3, row.y, label, if selected { text } else { muted });
+            } else if row.width >= 16 {
+                end -= 9;
+                buf.set_string(end + 1, row.y, label, text.fg(dot));
             }
             if row.width >= 45 {
                 end -= 15;
@@ -180,15 +183,15 @@ impl Picker {
             if inset > 0 {
                 buf.set_string(row.x, row.y, " +", if selected { accent } else { muted });
             }
-            if !selected && self.name.is_empty() {
+            if (!selected || !self.editing) && self.name.is_empty() {
                 buf.set_stringn(x, row.y, "New session", available, muted);
             } else {
                 let name = &self.name[self
                     .name
                     .len()
-                    .saturating_sub(available - usize::from(selected))..];
+                    .saturating_sub(available - usize::from(selected && self.editing))..];
                 let (cursor, _) = buf.set_stringn(x, row.y, name, available, text.bold());
-                if selected {
+                if selected && self.editing {
                     buf.set_string(cursor, row.y, "▌", accent);
                     if name.is_empty() && available > 1 {
                         buf.set_stringn(

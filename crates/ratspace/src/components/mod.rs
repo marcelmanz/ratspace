@@ -8,6 +8,7 @@ mod picker;
 mod ports;
 mod preview;
 mod processes;
+mod sessions;
 mod worktrees;
 
 use clap::ValueEnum;
@@ -36,8 +37,10 @@ pub(crate) enum Builtin {
     Artifacts,
     /// Open a shell in a Git worktree
     Worktrees,
-    /// Track session spend and token usage
+    /// Track agent spend and token usage
     Costs,
+    /// Switch between local sessions or create one
+    Sessions,
     /// Choose a component for this pane
     Picker,
 }
@@ -67,6 +70,7 @@ impl Builtin {
             Self::Artifacts => monitor::project("No recent files", artifacts::rows, preview::open),
             Self::Worktrees => monitor::project("No worktrees", worktrees::rows, worktrees::open),
             Self::Costs => monitor::costs(),
+            Self::Sessions => sessions::run(),
             Self::Picker => picker::run(),
             Self::Explorer => explorer::run(),
             Self::Activity => monitor::run("No reported activity", activity::rows),

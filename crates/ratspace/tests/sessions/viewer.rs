@@ -249,3 +249,32 @@ fn switch_reserves_the_next_host_without_interrupting_a_busy_session() {
     home.fails(&["-s", "work", "switch", "work"]);
     let _resumed = Viewer::attach(&work);
 }
+
+#[test]
+fn sessions_component_switches_and_closes_its_own_pane() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    home.run(&["open", "other"]);
+    let viewer = Viewer::attach(&info);
+    let picker = home.run(&["-s", "work", "component", "run", "sessions"]);
+    let id = picker["id"].as_str().unwrap();
+    let frame = home.run(&["-s", "work", "component", "inspect", id]);
+    let text = frame["text"].as_str().unwrap();
+    assert!(
+        text.contains("Current") && text.contains("Detached"),
+        "{text}"
+    );
+    viewer.key(36, true);
+    viewer.key(36, false);
+    let (msg, socket) = viewer.receive();
+    assert_eq!(msg, "Switch");
+    assert!(socket.is_some());
+    drop(viewer);
+    until(|| {
+        home.run(&["-s", "work", "pane", "list"])
+            .as_array()
+            .unwrap()
+            .len()
+            == 1
+    });
+}

@@ -33,6 +33,7 @@ pub(crate) struct Picker {
     offset: usize,
     rows: Rect,
     name: String,
+    editing: bool,
     pub error: Option<String>,
     ui: UiPalette,
     accent: Color,
@@ -65,6 +66,7 @@ impl Picker {
             offset: 0,
             rows: Rect::default(),
             name: String::new(),
+            editing: mode == Mode::Open,
             error: None,
             accent: ui::color(&theme.normal.yellow)?,
             available: ui::color(&theme.normal.green)?,
@@ -105,6 +107,10 @@ impl Picker {
     }
 
     fn choose(&mut self) -> Action {
+        if self.mode == Mode::Switch && self.selected == self.sessions.len() && !self.editing {
+            self.editing = true;
+            return Action::Redraw;
+        }
         if self.mode != Mode::Attach
             && self.selected == self.sessions.len()
             && let Some(i) = self
@@ -113,6 +119,7 @@ impl Picker {
                 .position(|s| s.name.as_str() == self.name)
         {
             self.selected = i;
+            self.editing = self.mode == Mode::Open;
         }
         if let Some(session) = self.sessions.get(self.selected) {
             if self.current.as_ref() == Some(&session.name) {
@@ -150,6 +157,7 @@ impl Picker {
                     if self.rows.contains((mouse.column, mouse.row).into()) =>
                 {
                     self.selected = self.offset + usize::from(mouse.row - self.rows.y);
+                    self.editing = self.mode == Mode::Open || self.selected == self.sessions.len();
                     if self.selected == self.sessions.len() {
                         self.error = None;
                         return Action::Redraw;
@@ -163,7 +171,7 @@ impl Picker {
         };
         self.error = None;
         let last = self.count().saturating_sub(1);
-        let navigating = self.mode != Mode::Open && self.selected < self.sessions.len();
+        let navigating = !self.editing;
         match key {
             Esc => return Action::Cancel,
             Enter => return self.choose(),
@@ -175,9 +183,12 @@ impl Picker {
             Char('k') if navigating => self.selected = self.selected.saturating_sub(1),
             Char('l') if navigating => return self.choose(),
             Char('h') if navigating => return Action::Cancel,
-            Char('n') if navigating && self.mode == Mode::Switch => self.selected = last,
+            Char('n') if navigating && self.mode == Mode::Switch => {
+                self.selected = last;
+                self.editing = true;
+            }
             Char(_) if navigating => return Action::Ignore,
-            Backspace if self.selected == self.sessions.len() => {
+            Backspace if self.editing && self.selected == self.sessions.len() => {
                 self.name.pop();
             }
             Char(c)
@@ -190,6 +201,9 @@ impl Picker {
                 self.name.push(c);
             }
             _ => return Action::Ignore,
+        }
+        if self.mode == Mode::Switch && self.selected != last {
+            self.editing = false;
         }
         Action::Redraw
     }
@@ -231,6 +245,41 @@ mod tests {
         picker.refresh(vec![info("lab", true)]);
         assert!(matches!(picker.choose(), Action::Redraw));
         assert!(picker.error.unwrap().contains("ratspace detach lab"));
+    }
+
+    #[test]
+    fn switcher_keeps_navigation_separate_from_session_names() {
+        let mut picker = picker(Mode::Switch, vec![info("work", true), info("other", false)]);
+        picker.current = Some("work".parse().unwrap());
+        assert_eq!(picker.selected, 1);
+        for c in "jk".chars() {
+            picker.event(Event::Key(KeyCode::Char(c).into()));
+        }
+        assert_eq!(picker.selected, 1);
+        for c in "nhjkl".chars() {
+            picker.event(Event::Key(KeyCode::Char(c).into()));
+        }
+        assert!(matches!(picker.choose(), Action::Create(name) if name.as_str() == "hjkl"));
+        picker.event(Event::Key(KeyCode::Home.into()));
+        assert!(matches!(picker.choose(), Action::Cancel));
+    }
+
+    #[test]
+    fn clicking_a_scrolled_row_chooses_the_visible_session() {
+        use crossterm::event::MouseEvent;
+        let mut picker = picker(
+            Mode::Switch,
+            vec![info("first", false), info("last", false)],
+        );
+        picker.event(Event::Key(KeyCode::Down.into()));
+        picker.draw(&mut Buffer::empty(Rect::new(0, 0, 35, 4)));
+        let click = Event::Mouse(MouseEvent {
+            kind: MouseEventKind::Down(MouseButton::Left),
+            column: picker.rows.x + 2,
+            row: picker.rows.y,
+            modifiers: KeyModifiers::NONE,
+        });
+        assert!(matches!(picker.event(click), Action::Open(name) if name.as_str() == "last"));
     }
 
     #[test]
