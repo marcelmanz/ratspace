@@ -7,6 +7,7 @@ mod output;
 mod runtime;
 mod session;
 mod terminal;
+mod ui;
 
 use clap::Parser;
 use compositor::Compositor;
