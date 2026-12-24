@@ -535,7 +535,7 @@ impl State {
             renderer.resize(self.output_size.0, self.output_size.1);
             if let Some(splash) = &self.splash {
                 renderer.start_splash(self.output_size.0, self.output_size.1)?;
-                renderer.draw_splash(splash.logo_step, splash.star_tick, splash.idle)?;
+                renderer.draw_splash(splash.logo_step, splash.star_tick)?;
             }
             self.resize_terminal()?;
         }
@@ -733,7 +733,7 @@ impl State {
             self.terminal_renderer
                 .as_mut()
                 .context("terminal renderer not initialized")?
-                .draw_splash(step, star_tick, splash.idle)?;
+                .draw_splash(step, star_tick)?;
             splash.last_frame = now;
             self.request_redraw();
         } else if !splash.idle

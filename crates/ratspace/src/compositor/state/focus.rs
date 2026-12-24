@@ -212,8 +212,7 @@ impl State {
             return None;
         }
         if !self.idle()
-            && (matches!(&event, InputEvent::Keyboard { event, .. } if event.state() == KeyState::Pressed)
-                || matches!(&event, InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed))
+            && matches!(&event, InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed)
         {
             self.dismiss_splash();
         }
@@ -251,13 +250,15 @@ impl State {
         time: u32,
         allow_vt_switch: bool,
     ) -> Option<u8> {
+        use crossterm::event::KeyCode;
+
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         // Defer focus changes until Smithay finishes dispatching the key event.
         let mut component = None;
         let mut binding_action = None;
         let mut vt_switch = None;
-        let mut idle_key = None;
+        let mut splash_key = None;
         keyboard.input::<(), _>(
             self,
             key_code,
@@ -371,11 +372,19 @@ impl State {
                     vt_switch = Some(vt);
                     return FilterResult::Intercept(());
                 }
-                if state.idle() {
-                    idle_key = sym
+                if state.splash.is_some() {
+                    let key = sym
                         .raw_latin_sym_or_raw_current_sym()
                         .and_then(compositor_input::crossterm_key);
-                    return FilterResult::Intercept(());
+                    // The startup shell is already running. Let other keys reach it.
+                    if state.idle()
+                        || (held.is_empty()
+                            && matches!(key, Some(KeyCode::Enter | KeyCode::Char('q'))))
+                    {
+                        splash_key = key;
+                        return FilterResult::Intercept(());
+                    }
+                    state.dismiss_splash();
                 }
                 if symbol.is_modifier_key() || state.exclusive_layer().is_some() {
                     state.forwarded_keys.insert(key_code);
@@ -455,17 +464,17 @@ impl State {
             },
         );
 
-        if self.idle() {
-            use crossterm::event::KeyCode;
-            match idle_key {
-                Some(KeyCode::Enter) => {
+        if self.splash.is_some() {
+            match splash_key {
+                Some(KeyCode::Enter) if self.idle() => {
                     if let Err(error) = self.create_tab() {
                         self.stop_with_error(error);
                     }
                 }
+                Some(KeyCode::Enter) => self.dismiss_splash(),
                 Some(KeyCode::Char('q')) => {
-                    self.shell_closed = true;
-                    self.loop_signal.stop();
+                    self.shell_closed = self.idle();
+                    self.stop();
                 }
                 _ => {}
             }

@@ -402,7 +402,7 @@ impl TerminalRenderer {
         self.renderer.snapshot()
     }
 
-    /// Prepare a short-lived splash using the same font and colors as the space.
+    /// Prepare the splash using the same font and colors as Space.
     pub(super) fn start_splash(&mut self, width: i32, height: i32) -> Result<()> {
         let mut renderer = RatatuiSmithay::new(
             width,
@@ -414,11 +414,11 @@ impl TerminalRenderer {
         )?;
         renderer.set_bottom_margin_color(self.ui.space_background);
         self.splash_renderer = Some(renderer);
-        self.draw_splash(0, 0, false)
+        self.draw_splash(0, 0)
     }
 
     /// Fade the wordmark into the same starfield used by Space.
-    pub(super) fn draw_splash(&mut self, step: u8, star_tick: u8, idle: bool) -> Result<()> {
+    pub(super) fn draw_splash(&mut self, step: u8, star_tick: u8) -> Result<()> {
         const LOGO: [&str; 6] = [
             r"               __",
             r"   _________ _/ /__________  ____ _________",
@@ -448,7 +448,7 @@ impl TerminalRenderer {
                 .twinkle_strength
                 .saturating_add(self.ui.twinkle_strength / 2),
         );
-        let color = match self.ui.text {
+        let fade = |color| match color {
             Color::Rgb(r, g, b) => {
                 let blend = |background: u8, foreground: u8| {
                     (i32::from(background)
@@ -463,9 +463,11 @@ impl TerminalRenderer {
             }
             color => color,
         };
-        let style = Style::default().fg(color).bg(Color::Rgb(r, g, b));
+        let style = Style::default()
+            .fg(fade(self.ui.text))
+            .bg(Color::Rgb(r, g, b));
         let logo_width = LOGO.iter().map(|line| line.len()).max().unwrap_or(0);
-        let prompt_y = if idle && area.height >= 3 {
+        let prompt_y = if area.height >= 3 {
             (area.height / 2 + 5).min(area.height - 2)
         } else {
             area.height
@@ -485,16 +487,8 @@ impl TerminalRenderer {
             cells.set_stringn(x, y, text, width, style);
         }
         if prompt_y < area.height {
-            const PROMPT: &str = "Press Enter to enter the space";
-            let prompt = if usize::from(area.width) >= PROMPT.len() {
-                PROMPT
-            } else {
-                "Enter to start"
-            };
-            for (y, line) in [(prompt_y, prompt), (prompt_y + 1, "q to quit")] {
-                let x = area.width.saturating_sub(line.len() as u16) / 2;
-                cells.set_stringn(x, y, line, area.width as usize, style);
-            }
+            let yellow = self.palette.resolve_color(Color::Yellow, self.ui.text);
+            draw_splash_menu(&mut cells, prompt_y, style, fade(yellow));
         }
         let rows: Vec<_> = (0..area.height).collect();
         renderer.draw(&cells, &rows, None)
@@ -1108,10 +1102,40 @@ impl TerminalRenderer {
     }
 }
 
+fn draw_splash_menu(cells: &mut RatatuiBuffer, y: u16, style: Style, yellow: Color) {
+    for (row, key, label) in [(y, "Enter", " the space"), (y + 1, "q", " to quit")] {
+        let width = (key.len() + label.len()) as u16;
+        let x = cells.area.width.saturating_sub(width) / 2;
+        let (end, _) = cells.set_stringn(x, row, key, key.len(), style.fg(yellow));
+        cells.set_string(end, row, label, style);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{UiPalette, draw_space_stars};
-    use ratatui::{buffer::Buffer, layout::Rect, style::Color};
+    use super::{UiPalette, draw_space_stars, draw_splash_menu};
+    use ratatui::{
+        buffer::Buffer,
+        layout::Rect,
+        style::{Color, Style},
+    };
+
+    #[test]
+    fn splash_centers_each_line_and_highlights_only_the_keys() {
+        let mut cells = Buffer::empty(Rect::new(0, 0, 21, 2));
+        let text = Style::default().fg(Color::White);
+        draw_splash_menu(&mut cells, 0, text, Color::Yellow);
+        for (y, line, hotkey) in [
+            (0, "   Enter the space   ", 3..8),
+            (1, "      q to quit      ", 6..7),
+        ] {
+            for (x, ch) in line.char_indices() {
+                let cell = &cells[(x as u16, y)];
+                assert_eq!(cell.symbol(), ch.to_string());
+                assert_eq!(cell.fg == Color::Yellow, hotkey.contains(&x));
+            }
+        }
+    }
 
     fn star_theme(animate_stars: bool) -> UiPalette {
         UiPalette {
