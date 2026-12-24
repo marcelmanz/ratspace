@@ -20,7 +20,7 @@ use std::{
     after_help = "IDs are stable for this Ratspace run. Tab focus also accepts its number."
 )]
 pub(crate) struct Cli {
-    /// Start Ratspace on a TTY.
+    /// Force direct TTY output even when a graphical display is set.
     #[arg(long)]
     pub tty: bool,
     /// Connect to a specific Ratspace API socket.

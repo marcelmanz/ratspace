@@ -28,7 +28,9 @@ cargo install --git https://github.com/orhun/ratspace --features tty ratspace
 
 ## Run Ratspace
 
-Run `ratspace` in a Wayland session or `ratspace --tty` from a Linux TTY.
+Run `ratspace` from your desktop or a Linux virtual console. It opens a window
+on Wayland or X11 and automatically uses direct output on a console.
+Use `ratspace --tty` to force direct output. Both console options require the `tty` feature.
 
 ## Try it out
 

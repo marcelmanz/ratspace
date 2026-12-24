@@ -25,7 +25,7 @@ fn main() -> anyhow::Result<()> {
     println!("🐀🌌");
 
     let config = Config::load()?;
-    let compositor = if cli.tty {
+    let compositor = if cli.tty || output::detect_tty() {
         create_tty_compositor(&config)?
     } else {
         Compositor::new(&config)?
