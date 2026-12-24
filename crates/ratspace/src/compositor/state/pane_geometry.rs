@@ -3,8 +3,8 @@
 use anyhow::{Context, Result};
 use ratatui::layout::Rect;
 use smithay::backend::renderer::{
+    ImportMem,
     element::{Kind, memory::MemoryRenderBufferRenderElement},
-    gles::GlesRenderer,
 };
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
@@ -143,12 +143,16 @@ impl State {
     }
 
     /// Project local grids through the same transform as the shared desktop image.
-    pub(crate) fn render_font_layers(
+    pub(crate) fn render_font_layers<R: ImportMem>(
         &self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut R,
         offset: i32,
         previous: bool,
-    ) -> Result<Vec<MemoryRenderBufferRenderElement<GlesRenderer>>> {
+    ) -> Result<Vec<MemoryRenderBufferRenderElement<R>>>
+    where
+        R::TextureId: Clone + Send + 'static,
+        R::Error: std::error::Error + Send + Sync + 'static,
+    {
         let Some(grid) = &self.terminal_renderer else {
             return Ok(Vec::new());
         };

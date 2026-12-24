@@ -2,8 +2,8 @@
 
 use smithay::{
     backend::renderer::{
+        ImportAll,
         element::{AsRenderElements, surface::WaylandSurfaceRenderElement},
-        gles::GlesRenderer,
     },
     delegate_layer_shell,
     desktop::{LayerSurface, PopupKind, WindowSurfaceType, layer_map_for_output},
@@ -111,12 +111,15 @@ impl State {
         }
     }
 
-    pub(crate) fn render_layer_elements(
+    pub(crate) fn render_layer_elements<R: ImportAll>(
         &self,
-        renderer: &mut GlesRenderer,
+        renderer: &mut R,
         output: &Output,
         layers: &[Layer],
-    ) -> Vec<WaylandSurfaceRenderElement<GlesRenderer>> {
+    ) -> Vec<WaylandSurfaceRenderElement<R>>
+    where
+        R::TextureId: Clone + 'static,
+    {
         let map = layer_map_for_output(output);
         let scale = output.current_scale().fractional_scale();
         let mut elements = Vec::new();

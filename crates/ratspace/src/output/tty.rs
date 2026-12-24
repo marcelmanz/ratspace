@@ -17,12 +17,7 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
             ImportEgl, ImportMemWl,
-            element::{
-                Kind,
-                memory::MemoryRenderBufferRenderElement,
-                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                utils::{Relocate, RelocateRenderElement},
-            },
+            element::{Kind, memory::MemoryRenderBufferRenderElement},
             gles::GlesRenderer,
         },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
@@ -41,12 +36,7 @@ use smithay::{
 use super::cursor::Cursors;
 use crate::{compositor::state::State, config::PointerConfig};
 
-smithay::backend::renderer::element::render_elements! {
-    OutputElement<=GlesRenderer>;
-    Terminal=MemoryRenderBufferRenderElement<GlesRenderer>,
-    Window=RelocateRenderElement<crate::compositor::state::PaneWindowRenderElement<GlesRenderer>>,
-    CursorSurface=WaylandSurfaceRenderElement<GlesRenderer>,
-}
+type OutputElement = super::scene::OutputElement<GlesRenderer>;
 
 type TtyDrmOutput =
     DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
@@ -472,39 +462,12 @@ impl TtyBackend {
 
         let mut elements = Vec::new();
         if let Some(((x, y), image)) = state.pointer_cursor() {
-            use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
+            use smithay::input::pointer::CursorImageStatus;
             use smithay::reexports::wayland_server::Resource;
             let scale = self.output.current_scale().fractional_scale();
             match image {
                 CursorImageStatus::Hidden => {}
-                CursorImageStatus::Surface(surface) if surface.is_alive() => {
-                    let hotspot = smithay::wayland::compositor::with_states(&surface, |states| {
-                        states
-                            .data_map
-                            .get::<CursorImageSurfaceData>()
-                            .and_then(|data| data.lock().ok().map(|attrs| attrs.hotspot))
-                            .unwrap_or_default()
-                    });
-                    let location = (
-                        ((x - f64::from(hotspot.x)) * scale).round() as i32,
-                        ((y - f64::from(hotspot.y)) * scale).round() as i32,
-                    );
-                    elements.extend(
-                        render_elements_from_surface_tree::<
-                            _,
-                            WaylandSurfaceRenderElement<GlesRenderer>,
-                        >(
-                            &mut self.renderer,
-                            &surface,
-                            location,
-                            scale,
-                            1.0,
-                            Kind::Cursor,
-                        )
-                        .into_iter()
-                        .map(OutputElement::CursorSurface),
-                    );
-                }
+                CursorImageStatus::Surface(surface) if surface.is_alive() => {}
                 status => {
                     let icon = match status {
                         CursorImageStatus::Named(icon) => icon,
@@ -537,204 +500,11 @@ impl TtyBackend {
                 }
             }
         }
-        if let Some((pixels, source_size, opacity)) = state.splash_overlay() {
-            let logical_size = state
-                .output_geometry_size(&self.output)
-                .context("output is not mapped in the desktop space")?;
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (0.0, 0.0),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::from_size(source_size.into())),
-                    Some(logical_size),
-                    Kind::Unspecified,
-                )
-                .context("upload startup splash")?,
-            ));
-        }
-        let app_elements = state.render_window_elements(
+        elements.extend(super::scene::elements(
+            state,
             &mut self.renderer,
-            self.output.current_scale().fractional_scale(),
-            false,
-        );
-        let transition = state.tab_transition();
-        let incoming_offset = transition.map_or(0, |(_, _, _, incoming)| incoming);
-        let terminal_element = if let Some(terminal_pixels) = state.terminal_pixels() {
-            let source_size = state.terminal_source_size();
-            let logical_size = state
-                .output_geometry_size(&self.output)
-                .context("output is not mapped in the desktop space")?;
-            Some(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (f64::from(incoming_offset), 0.0),
-                    terminal_pixels,
-                    None,
-                    Some(smithay::utils::Rectangle::from_size(source_size.into())),
-                    Some(logical_size),
-                    Kind::Unspecified,
-                )
-                .context("upload terminal buffer to DRM output")?,
-            ))
-        } else {
-            None
-        };
-        if let Some((pixels, (width, height), opacity)) = state.tab_overlay() {
-            let scale = self.output.current_scale().fractional_scale();
-            let size = (
-                (width as f64 / scale).ceil() as i32,
-                (height as f64 / scale).ceil() as i32,
-            );
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (0.0, state.animated_bar_y(height, opacity)),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::from_size(
-                        (width as f64, height as f64).into(),
-                    )),
-                    Some(size.into()),
-                    Kind::Unspecified,
-                )
-                .context("upload workspace overlay")?,
-            ));
-        }
-        if let Some((pixels, (width, height), offset, opacity)) = state.status_overlay() {
-            let physical = self
-                .output
-                .current_mode()
-                .context("output has no current mode")?
-                .size;
-            let scale = self.output.current_scale().fractional_scale();
-            let size = (
-                (width as f64 / scale).ceil() as i32,
-                (height as f64 / scale).ceil() as i32,
-            );
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (
-                        f64::from(physical.w) - width as f64,
-                        state.animated_bar_y(height, opacity),
-                    ),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::new(
-                        (offset as f64, 0.0).into(),
-                        (width as f64, height as f64).into(),
-                    )),
-                    Some(size.into()),
-                    Kind::Unspecified,
-                )
-                .context("upload status overlay")?,
-            ));
-        }
-        if let Some((pixels, (width, height), offset, opacity)) = state.notice_overlay() {
-            let scale = self.output.current_scale().fractional_scale();
-            let size = (
-                (width as f64 / scale).ceil() as i32,
-                (height as f64 / scale).ceil() as i32,
-            );
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (offset as f64, state.animated_bar_y(height, opacity)),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::new(
-                        (offset as f64, 0.0).into(),
-                        (width as f64, height as f64).into(),
-                    )),
-                    Some(size.into()),
-                    Kind::Unspecified,
-                )
-                .context("upload notification")?,
-            ));
-        }
-        elements.extend(
-            state
-                .render_layer_elements(
-                    &mut self.renderer,
-                    &self.output,
-                    &[
-                        smithay::wayland::shell::wlr_layer::Layer::Overlay,
-                        smithay::wayland::shell::wlr_layer::Layer::Top,
-                    ],
-                )
-                .into_iter()
-                .map(OutputElement::CursorSurface),
-        );
-        // Application surfaces render above their pane terminals.
-        elements.extend(app_elements.into_iter().map(|element| {
-            OutputElement::Window(RelocateRenderElement::from_element(
-                element,
-                (incoming_offset, 0),
-                Relocate::Relative,
-            ))
-        }));
-        elements.extend(
-            state
-                .render_font_layers(&mut self.renderer, incoming_offset, false)?
-                .into_iter()
-                .map(OutputElement::Terminal),
-        );
-        elements.extend(terminal_element);
-        if let Some((pixels, source_size, offset, _)) = transition {
-            let logical_size = state
-                .output_geometry_size(&self.output)
-                .context("output is not mapped in the desktop space")?;
-            let old_terminal = OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (f64::from(offset), 0.0),
-                    pixels,
-                    None,
-                    Some(smithay::utils::Rectangle::from_size(source_size.into())),
-                    Some(logical_size),
-                    Kind::Unspecified,
-                )
-                .context("upload previous workspace")?,
-            );
-            let old_windows = state
-                .render_window_elements(
-                    &mut self.renderer,
-                    self.output.current_scale().fractional_scale(),
-                    true,
-                )
-                .into_iter()
-                .map(|element| {
-                    OutputElement::Window(RelocateRenderElement::from_element(
-                        element,
-                        (offset, 0),
-                        Relocate::Relative,
-                    ))
-                });
-            elements.extend(old_windows);
-            elements.extend(
-                state
-                    .render_font_layers(&mut self.renderer, offset, true)?
-                    .into_iter()
-                    .map(OutputElement::Terminal),
-            );
-            elements.push(old_terminal);
-        }
-
-        elements.extend(
-            state
-                .render_layer_elements(
-                    &mut self.renderer,
-                    &self.output,
-                    &[
-                        smithay::wayland::shell::wlr_layer::Layer::Bottom,
-                        smithay::wayland::shell::wlr_layer::Layer::Background,
-                    ],
-                )
-                .into_iter()
-                .map(OutputElement::CursorSurface),
-        );
+            &self.output,
+        )?);
         let frame = match self.drm_output.render_frame(
             &mut self.renderer,
             &elements,

@@ -1,6 +1,7 @@
 #[cfg(feature = "tty")]
 mod cursor;
 pub(crate) mod headless;
+mod scene;
 #[cfg(feature = "tty")]
 mod tty;
 mod winit;
