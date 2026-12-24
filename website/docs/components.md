@@ -131,6 +131,14 @@ Press <kbd>r</kbd> to refresh the list.
 </section>
 </div>
 
+## Sessions
+
+[![Sessions showing the current desktop and two detached sessions](../components/sessions.png)](../components/sessions.png)
+
+Switch [local sessions](sessions.md#switch-sessions) in the same window or console.
+Click a session to resume it or press <kbd>n</kbd> to create one.
+You can also open the switcher with `ratspace component run sessions`.
+
 ## Create a component
 
 Run these commands in a Ratspace terminal to open a counter you can click.

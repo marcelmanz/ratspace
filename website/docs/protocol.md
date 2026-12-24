@@ -48,6 +48,7 @@ Connect to the returned `socket` to manage sessions on the same machine.
 | `session.get` | None | Connected session or `null` for an unnamed desktop |
 | `session.create` | `name`, optional `size` | New session, or an error if the name is taken |
 | `session.open` | `name`, optional `size` | Existing session or a new one |
+| `session.switch` | `name` of a running session | `{"switching":"docs"}` once the destination accepts the connection and the handoff is requested |
 | `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
 | `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
 
@@ -55,6 +56,10 @@ Session records contain `name`, `pid`, `socket`, `wayland_display`, `width`, `he
 and `attached`. The size follows the viewer. Names are case-sensitive and use 1 to 32 ASCII letters, digits,
 dots, underscores or hyphens, starting with a letter or digit. Pass `size`
 as a string such as `"1280x720"`. It only applies at creation.
+
+Send `session.switch` to the desktop you are viewing. If the destination
+is missing or already has a viewer, the current session stays attached.
+The API socket still addresses the original desktop after a switch.
 
 Each new session gets fresh sockets, even when reusing a name.
 `session.stop` replies before shutdown. The CLI waits for cleanup.

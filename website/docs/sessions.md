@@ -18,6 +18,26 @@ ratspace attach work
 session. Leave out the name for a picker. In `ratspace open`, you can also
 type a new name and press <kbd>Enter</kbd>.
 
+## Switch sessions
+
+Press <kbd>Leader</kbd>+<kbd>C</kbd> and choose **Sessions**.
+Select a detached session with <kbd>↑</kbd> and <kbd>↓</kbd> or
+<kbd>j</kbd> and <kbd>k</kbd>. Press <kbd>Enter</kbd> to switch, or click a row.
+Press <kbd>n</kbd> to name a new session or <kbd>Esc</kbd> to cancel.
+
+[![Sessions with work open and two desktops ready to resume](../components/sessions.png)](../components/sessions.png)
+
+Switching keeps the same window or console. The session you leave keeps
+running. If you started with plain `ratspace`, detaching from the named
+session takes you back to your original desktop.
+
+To try it from a terminal inside Ratspace, run
+
+```sh
+ratspace session create docs
+ratspace switch docs
+```
+
 ## Manage sessions
 
 | To | Run |
@@ -25,6 +45,7 @@ type a new name and press <kbd>Enter</kbd>.
 | See which sessions have a viewer | `ratspace session list` |
 | Find a session's sockets and process ID | `ratspace session inspect work --json` |
 | List panes in a session | `ratspace -s work pane list` |
+| Switch the viewer from work to docs | `ratspace -s work switch docs` |
 | Disconnect the current viewer | `ratspace detach work` |
 | End the session and close its apps | `ratspace session stop work` |
 
