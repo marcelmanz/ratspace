@@ -69,6 +69,8 @@ pub(crate) enum Command {
         #[arg(long)]
         tty: bool,
     },
+    /// Switch the current window or console to another running session.
+    Switch { name: crate::session::Name },
     /// Disconnect a viewer and leave the session running.
     Detach { name: Option<crate::session::Name> },
     /// Manage local persistent desktops.
@@ -249,6 +251,13 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
             }
             return session::attach(name, tty);
         }
+        Command::Switch { name } => {
+            if !explicit_target && inherited_socket.is_none() {
+                bail!("use ratspace -s CURRENT switch NAME outside a session");
+            }
+            params = json!({"name": name});
+            ("session.switch".into(), None)
+        }
         Command::Detach { name } => {
             if let Some(name) = name {
                 if explicit_target {
@@ -425,7 +434,9 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
                 println!("{}", result["id"].as_str().unwrap_or_default());
                 return Ok(());
             }
-            "pane.send" | "pane.close" | "workspace.mode" | "session.detach" => return Ok(()),
+            "pane.send" | "pane.close" | "workspace.mode" | "session.detach" | "session.switch" => {
+                return Ok(());
+            }
             _ => {}
         }
     }

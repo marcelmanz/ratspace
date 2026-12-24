@@ -28,6 +28,7 @@ pub const VERSION: u32 = 1;
 pub enum Request {
     Resize { width: i32, height: i32, scale: f64 },
     Ready,
+    SwitchFailed,
     Focus(bool),
     Clipboard,
     CapsLock(bool),
@@ -39,6 +40,8 @@ pub enum Request {
 pub enum Reply {
     Hello(u32),
     Busy,
+    /// The attached descriptor is a connected, handshaken viewer socket.
+    Switch,
     Frame {
         width: i32,
         height: i32,

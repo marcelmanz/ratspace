@@ -165,7 +165,7 @@ impl WinitOutput {
                     state.stop_with_error(error.context("render compositor output"));
                 }
             }
-            WinitEvent::CloseRequested => state.stop(),
+            WinitEvent::CloseRequested => state.close_output(),
             WinitEvent::Focus(focused) => state.host_focus(focused),
         }
     }

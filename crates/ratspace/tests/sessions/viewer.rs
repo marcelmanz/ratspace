@@ -204,3 +204,48 @@ fn empty_session_can_detach_and_restart_from_the_splash() {
     until(|| snapshot()["mode"] == "multiplexer");
     assert_eq!(snapshot()["panes"].as_array().unwrap().len(), 1);
 }
+
+#[test]
+fn switch_reserves_the_next_host_without_interrupting_a_busy_session() {
+    let home = Home::new();
+    let work = home.run(&["open", "work"]);
+    let other = home.run(&["open", "other"]);
+    let peer = Viewer::attach(&work);
+    let busy = Viewer::attach(&other);
+    home.fails(&["-s", "work", "switch", "other"]);
+    home.fails(&["-s", "work", "switch", "work"]);
+    home.fails(&["-s", "work", "switch", "missing"]);
+    assert_eq!(Viewer::connect(&work).receive().0, "Busy");
+    assert_eq!(Viewer::connect(&other).receive().0, "Busy");
+    drop(busy);
+    until(|| home.run(&["session", "inspect", "other"])["attached"] == false);
+
+    let result = home.run(&["-s", "work", "switch", "other"]);
+    assert_eq!(result["switching"], "other");
+    let (msg, socket) = peer.receive();
+    assert_eq!(msg, "Switch");
+    assert_eq!(Viewer::connect(&other).receive().0, "Busy");
+    let next = Viewer(UnixStream::from(std::os::fd::OwnedFd::from(
+        socket.unwrap(),
+    )));
+    next.0.set_nonblocking(false).unwrap();
+    next.0
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    next.send(json!({"Resize":{"width":800,"height":480,"scale":1.0}}));
+    let (msg, frame) = next.receive();
+    assert_eq!(msg["Frame"]["width"], 800);
+    assert!(frame.is_some());
+    drop(peer);
+    until(|| home.run(&["session", "inspect", "work"])["attached"] == false);
+    assert_eq!(
+        home.run(&["session", "inspect", "work"])["pid"],
+        work["pid"]
+    );
+    assert_eq!(
+        home.run(&["session", "inspect", "other"])["pid"],
+        other["pid"]
+    );
+    home.fails(&["-s", "work", "switch", "work"]);
+    let _resumed = Viewer::attach(&work);
+}

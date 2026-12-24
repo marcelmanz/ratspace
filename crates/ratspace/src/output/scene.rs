@@ -35,6 +35,38 @@ where
     R::Error: std::error::Error + Send + Sync + 'static,
 {
     let mut elements = Vec::new();
+    let transition = if state.viewing_session() {
+        None
+    } else {
+        state.tab_transition()
+    };
+    let incoming_offset = transition.map_or(0, |(_, _, _, incoming)| incoming);
+    let terminal_element = if let Some(terminal_pixels) = state.terminal_pixels() {
+        let source_size = state.terminal_source_size();
+        let logical_size = state
+            .output_geometry_size(output)
+            .context("output is not mapped in the desktop space")?;
+        // Map the physical pixel buffer onto the output's logical bounds.
+        Some(OutputElement::Terminal(
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                (f64::from(incoming_offset), 0.0),
+                terminal_pixels,
+                None,
+                Some(Rectangle::from_size(source_size.into())),
+                Some(logical_size),
+                Kind::Unspecified,
+            )
+            .context("upload terminal buffer")?,
+        ))
+    } else {
+        None
+    };
+    // A viewer frame already includes all guest layers and decorations.
+    if state.viewing_session() {
+        elements.extend(terminal_element);
+        return Ok(elements);
+    }
     if let Some(((x, y), CursorImageStatus::Surface(surface))) = state.pointer_cursor()
         && surface.is_alive()
     {
@@ -83,29 +115,6 @@ where
     // App surfaces are front-to-back, with each window contained in its pane.
     let app_elements =
         state.render_window_elements(renderer, output.current_scale().fractional_scale(), false);
-    let transition = state.tab_transition();
-    let incoming_offset = transition.map_or(0, |(_, _, _, incoming)| incoming);
-    let terminal_element = if let Some(terminal_pixels) = state.terminal_pixels() {
-        let source_size = state.terminal_source_size();
-        let logical_size = state
-            .output_geometry_size(output)
-            .context("output is not mapped in the desktop space")?;
-        // Map the physical pixel buffer onto the output's logical bounds.
-        Some(OutputElement::Terminal(
-            MemoryRenderBufferRenderElement::from_buffer(
-                renderer,
-                (f64::from(incoming_offset), 0.0),
-                terminal_pixels,
-                None,
-                Some(Rectangle::from_size(source_size.into())),
-                Some(logical_size),
-                Kind::Unspecified,
-            )
-            .context("upload terminal buffer")?,
-        ))
-    } else {
-        None
-    };
     if let Some((pixels, (width, height), opacity)) = state.tab_overlay() {
         let scale = output.current_scale().fractional_scale();
         let size = (

@@ -84,7 +84,7 @@ impl State {
 
     /// Composes all pane screens into the output-sized terminal pixel buffer.
     pub(super) fn redraw_terminal(&mut self) -> Result<()> {
-        if self.detached() {
+        if self.detached() || self.viewing_session() {
             return Ok(());
         }
         let Some(multiplexer) = &self.multiplexer else {

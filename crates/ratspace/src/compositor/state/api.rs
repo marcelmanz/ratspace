@@ -85,9 +85,10 @@ impl State {
                 .context("API socket path is not UTF-8")?
                 .to_owned(),
         );
+        let handle = event_loop.handle().downgrade();
         event_loop
             .handle()
-            .insert_source(receiver, |event, _, state| {
+            .insert_source(receiver, move |event, _, state| {
                 if let channel::Event::Msg(dispatch) = event {
                     let server::Dispatch::Call(message) = dispatch else {
                         state.stop();
@@ -97,25 +98,28 @@ impl State {
                     if Instant::now() >= message.deadline {
                         return;
                     }
-                    let response = if let Some(subscription) = message.subscription {
-                        state.api_subscribe(message.request, subscription)
-                    } else {
-                        let mut request = message.request;
-                        if (request.method.starts_with("pane.")
-                            || request.method.starts_with("cost.")
-                            || request.method == "timeline.list"
-                            || request.method == "component.open"
-                            || request.method == "workspace.snapshot")
-                            && let Ok(Some(label)) = request.selector()
-                            && !label.starts_with("pane-")
-                            && let Some(id) = state.pane_by_label(label)
-                        {
-                            request.params["id"] = json!(id.external());
+                    let mut request = message.request;
+                    let result = match message.transport {
+                        server::Transport::Subscribe(subscription) => {
+                            let _ = message
+                                .reply
+                                .send(state.api_subscribe(request, subscription));
+                            return;
                         }
-                        match state.api_request(&request) {
-                            Ok(value) => Response::success(request.id, value),
-                            Err(error) => Response::error(request.id, error.code, error.message),
+                        server::Transport::Switch(socket) => {
+                            let Some(handle) = handle.upgrade() else {
+                                return;
+                            };
+                            state
+                                .switch_session(&handle, socket)
+                                .map(|()| json!({"switching": request.params["name"]}))
+                                .map_err(RpcError::from)
                         }
+                        server::Transport::Request => state.api_request(&mut request),
+                    };
+                    let response = match result {
+                        Ok(value) => Response::success(request.id, value),
+                        Err(error) => Response::error(request.id, error.code, error.message),
                     };
                     let _ = message.reply.send(response);
                 }
@@ -140,7 +144,18 @@ impl State {
         }
     }
 
-    fn api_request(&mut self, request: &Request) -> Result<Value, RpcError> {
+    fn api_request(&mut self, request: &mut Request) -> Result<Value, RpcError> {
+        if (request.method.starts_with("pane.")
+            || request.method.starts_with("cost.")
+            || request.method == "timeline.list"
+            || request.method == "component.open"
+            || request.method == "workspace.snapshot")
+            && let Ok(Some(label)) = request.selector()
+            && !label.starts_with("pane-")
+            && let Some(id) = self.pane_by_label(label)
+        {
+            request.params["id"] = json!(id.external());
+        }
         if matches!(
             request.method.as_str(),
             "tab.focus"
@@ -196,6 +211,7 @@ impl State {
                 {"method":"session.list", "description":"List local named sessions"},
                 {"method":"session.create", "description":"Start a new local session"},
                 {"method":"session.open", "description":"Start or reuse a local session"},
+                {"method":"session.switch", "description":"Switch the viewer to a running local session"},
                 {"method":"session.detach", "description":"Disconnect the current local viewer"},
                 {"method":"session.stop", "description":"Stop this session by name"},
                 {"method":"session.get", "description":"Inspect this named session, if any"},

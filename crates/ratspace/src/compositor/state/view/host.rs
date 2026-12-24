@@ -21,7 +21,12 @@ use smithay::{
     },
 };
 use std::{
-    cell::RefCell, collections::HashSet, io, net::Shutdown, os::unix::net::UnixStream, sync::Arc,
+    cell::RefCell,
+    collections::HashSet,
+    io,
+    net::Shutdown,
+    os::{fd::AsFd, unix::net::UnixStream},
+    sync::Arc,
     time::Duration,
 };
 
@@ -32,6 +37,7 @@ pub(in crate::compositor::state) struct Attachment {
     cursor: Option<CursorIcon>,
     pub(super) surface: Option<RefCell<Surface>>,
     resize: Option<(i32, i32, f64)>,
+    switching: bool,
     pending: bool,
     dirty: bool,
 }
@@ -124,9 +130,32 @@ impl State {
             cursor: Some(CursorIcon::Default),
             surface: None,
             resize: None,
+            switching: false,
             pending: false,
             dirty: false,
         });
+        Ok(())
+    }
+
+    pub(in crate::compositor::state) fn switch_session(
+        &mut self,
+        handle: &LoopHandle<'static, State>,
+        socket: UnixStream,
+    ) -> Result<()> {
+        if !self.host.headless {
+            ensure!(
+                self.viewer.is_none(),
+                "this desktop is already viewing another session"
+            );
+            return self.adopt_viewer(handle, socket);
+        }
+        ensure!(!self.detached(), "this session has no viewer");
+        let peer = self.attachment.as_mut().unwrap();
+        ensure!(!peer.switching, "a session switch is already in progress");
+        // The viewer owns the window or VT. Pass the live connection to it
+        // and let its normal disconnect release our input and frame buffers.
+        wire::send(&peer.socket, &Reply::Switch, Some(socket.as_fd()))?;
+        peer.switching = true;
         Ok(())
     }
 
@@ -150,6 +179,7 @@ impl State {
                 attachment.resize = Some((width, height, scale));
                 self.request_redraw();
             }
+            Request::SwitchFailed => attachment.switching = false,
             Request::Ready => {
                 ensure!(attachment.pending, "unexpected frame acknowledgement");
                 attachment.pending = false;

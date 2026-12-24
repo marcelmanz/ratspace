@@ -1,5 +1,5 @@
-//! Present a session through the usual winit or DRM backend. No local PTY,
-//! terminal renderer, API listener or public Wayland display is created.
+//! Present a session through the current winit window or DRM output.
+mod switch;
 use super::State;
 use crate::{
     output::shared::Frame,
@@ -12,16 +12,18 @@ use anyhow::{Context, Result, anyhow, bail};
 use smithay::{
     backend::input::{InputBackend, InputEvent, KeyState, Keycode},
     input::{keyboard::FilterResult, pointer::CursorImageStatus},
-    reexports::calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
+    reexports::calloop::{EventLoop, Interest, LoopHandle, Mode, PostAction, generic::Generic},
     utils::SERIAL_COUNTER,
 };
 use std::{
     io,
     os::{fd::OwnedFd, unix::net::UnixStream},
+    rc::Rc,
 };
 
 pub(in crate::compositor) struct Viewer {
-    socket: UnixStream,
+    socket: Rc<UnixStream>,
+    pub(in crate::compositor::state) cursor: CursorImageStatus,
     pub(in crate::compositor::state) frame: Option<Frame>,
 }
 
@@ -30,41 +32,55 @@ impl Viewer {
         event_loop: &EventLoop<'static, State>,
         info: &Info,
     ) -> Result<Self> {
-        let socket = wire::connect(info)?;
-        event_loop
-            .handle()
+        Self::new(wire::connect(info)?).watch(&event_loop.handle())
+    }
+
+    fn new(socket: UnixStream) -> Self {
+        Self {
+            socket: Rc::new(socket),
+            cursor: CursorImageStatus::default_named(),
+            frame: None,
+        }
+    }
+
+    fn watch(self, handle: &LoopHandle<'static, State>) -> Result<Self> {
+        let weak = handle.downgrade();
+        let active = Rc::downgrade(&self.socket);
+        handle
             .insert_source(
-                Generic::new(socket.try_clone()?, Interest::READ, Mode::Level),
-                |_, socket, state| {
+                Generic::new(self.socket.try_clone()?, Interest::READ, Mode::Level),
+                move |_, socket, state| {
+                    // The state drops its socket on detach or replacement.
+                    if active.strong_count() == 0 {
+                        return Ok(PostAction::Remove);
+                    }
                     match wire::receive(socket) {
+                        Ok((Reply::Switch, Some(fd))) => {
+                            let Some(handle) = weak.upgrade() else {
+                                return Ok(PostAction::Remove);
+                            };
+                            if let Err(error) = state.adopt_viewer(&handle, UnixStream::from(fd)) {
+                                eprintln!("ratspace: switch viewer: {error:#}");
+                                state.forward(Request::SwitchFailed);
+                            }
+                        }
                         Ok((reply, fd)) => {
                             if let Err(error) = state.receive_view(reply, fd) {
-                                state.stop_with_error(error);
+                                state.leave_viewer(Some(error));
                             }
                         }
                         Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::UnexpectedEof | io::ErrorKind::ConnectionReset
-                            ) =>
-                        {
-                            state.stop()
-                        }
-                        Err(e) => state.stop_with_error(e.into()),
+                        Err(e) => state.viewer_disconnected(e),
                     }
-                    Ok(if state.stopped {
-                        PostAction::Remove
-                    } else {
+                    Ok(if active.strong_count() > 0 {
                         PostAction::Continue
+                    } else {
+                        PostAction::Remove
                     })
                 },
             )
             .map_err(|e| anyhow!("watch session output: {e:?}"))?;
-        Ok(Self {
-            socket,
-            frame: None,
-        })
+        Ok(self)
     }
 
     pub(in crate::compositor::state) fn resize(
@@ -129,7 +145,7 @@ impl State {
                 self.request_redraw();
             }
             Reply::Cursor(icon) => {
-                self.cursor_image = match icon {
+                viewer.cursor = match icon {
                     Some(icon) => CursorImageStatus::Named(icon.parse().unwrap_or_default()),
                     None => CursorImageStatus::Hidden,
                 };
@@ -148,14 +164,7 @@ impl State {
         if let Some(viewer) = &self.viewer
             && let Err(e) = wire::send(&viewer.socket, &request, None)
         {
-            if matches!(
-                e.kind(),
-                io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-            ) {
-                self.stop();
-            } else {
-                self.stop_with_error(e.into());
-            }
+            self.viewer_disconnected(e);
         }
     }
 

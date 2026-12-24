@@ -33,7 +33,13 @@ pub(crate) struct Message {
     pub request: Request,
     pub deadline: Instant,
     pub reply: mpsc::SyncSender<Response>,
-    pub subscription: Option<Subscriber>,
+    pub transport: Transport,
+}
+
+pub(crate) enum Transport {
+    Request,
+    Subscribe(Subscriber),
+    Switch(UnixStream),
 }
 
 pub(crate) fn start<D: 'static>(
@@ -165,25 +171,7 @@ fn serve(stream: UnixStream, sender: channel::Sender<Dispatch>) -> Result<()> {
         }
         Ok(request) => {
             stop = request.method == "session.stop";
-            let (reply, receiver) = mpsc::sync_channel(1);
-            let subscription = if request.method == "events.subscribe" {
-                let (subscriber, receiver) = subscription::channel()?;
-                events = Some(receiver);
-                Some(subscriber)
-            } else {
-                None
-            };
-            sender
-                .send(Dispatch::Call(Message {
-                    request,
-                    deadline: Instant::now() + REQUEST_TIMEOUT,
-                    reply,
-                    subscription,
-                }))
-                .map_err(|_| anyhow::anyhow!("compositor unavailable"))?;
-            receiver
-                .recv_timeout(REQUEST_TIMEOUT)
-                .context("compositor did not respond")?
+            dispatch(request, &sender, &mut events)?
         }
         Err(response) => response,
     };
@@ -202,4 +190,36 @@ fn serve(stream: UnixStream, sender: channel::Sender<Dispatch>) -> Result<()> {
         events.forward(&stream, writer)?;
     }
     Ok(())
+}
+
+fn dispatch(
+    request: Request,
+    sender: &channel::Sender<Dispatch>,
+    events: &mut Option<subscription::Events>,
+) -> Result<Response> {
+    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    let transport = match request.method.as_str() {
+        "events.subscribe" => {
+            let (subscriber, receiver) = subscription::channel()?;
+            *events = Some(receiver);
+            Transport::Subscribe(subscriber)
+        }
+        "session.switch" => match session::connect(&request) {
+            Ok(socket) => Transport::Switch(socket),
+            Err(error) => return Ok(Response::error(request.id, error.code, error.message)),
+        },
+        _ => Transport::Request,
+    };
+    let (reply, receiver) = mpsc::sync_channel(1);
+    sender
+        .send(Dispatch::Call(Message {
+            request,
+            deadline,
+            reply,
+            transport,
+        }))
+        .map_err(|_| anyhow::anyhow!("compositor unavailable"))?;
+    receiver
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .context("compositor did not respond")
 }

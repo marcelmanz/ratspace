@@ -493,7 +493,12 @@ impl State {
     ) -> Result<()> {
         self.output_size = (width.max(1), height.max(1));
         if let Some(viewer) = &self.viewer {
-            viewer.resize(self.output_size, scale_factor)?;
+            if let Err(error) = viewer.resize(self.output_size, scale_factor) {
+                if self.terminal_renderer.is_none() {
+                    return Err(error);
+                }
+                self.close_output();
+            }
             if self.software_cursor && self.pointer_location.is_none() {
                 // A previous viewer may have left a different keyboard lock state.
                 let caps = self
@@ -617,8 +622,8 @@ impl State {
         &self,
     ) -> Option<((f64, f64), smithay::input::pointer::CursorImageStatus)> {
         let location = self.pointer_location?;
-        let image = if self.viewer.is_some() {
-            self.cursor_image.clone()
+        let image = if let Some(viewer) = &self.viewer {
+            viewer.cursor.clone()
         } else if self.space_resize_cursor() {
             smithay::input::pointer::CursorImageStatus::Named(
                 smithay::input::pointer::CursorIcon::NwseResize,

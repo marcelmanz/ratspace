@@ -1,6 +1,6 @@
 //! Registry requests can touch the filesystem and start processes. Keep them on
 //! the connection worker so they cannot stall the caller's compositor.
-use std::process::Command;
+use std::{os::unix::net::UnixStream, process::Command};
 
 use serde_json::{Value, json};
 
@@ -17,12 +17,24 @@ pub(super) fn handle(request: Request) -> Response {
     }
 }
 
+fn name(request: &Request) -> Result<Name, RpcError> {
+    serde_json::from_value(request.params["name"].clone())
+        .map_err(|_| RpcError::invalid("missing or invalid session name"))
+}
+
+/// Reserve the destination before handing anything to the current viewer.
+/// A busy, missing or unresponsive host must leave the current connection intact.
+pub(super) fn connect(request: &Request) -> Result<UnixStream, RpcError> {
+    let name = name(request)?;
+    let info = session::lookup(&name)?.ok_or_else(|| RpcError::not_found("session"))?;
+    Ok(session::wire::connect(&info)?)
+}
+
 fn manage(request: &Request) -> Result<Value, RpcError> {
     if request.method == "session.list" {
         return Ok(json!(session::list()?));
     }
-    let name: Name = serde_json::from_value(request.params["name"].clone())
-        .map_err(|_| RpcError::invalid("missing or invalid session name"))?;
+    let name = name(request)?;
     let size = match request.params.get("size") {
         None => None,
         Some(Value::String(size)) => {
