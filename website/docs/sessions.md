@@ -1,67 +1,68 @@
 # Sessions
 
-Run `ratspace open work` to start a local desktop in the background.
-Run it again to reuse the same shells, Wayland apps, components and Space layout.
-For now, you control these desktops through the CLI or API. A graphical viewer is planned.
+A named session keeps your terminals, graphical apps and components running
+when you close the Ratspace window. Open one from a desktop or a Linux console.
 
 ```sh
 ratspace open work
-ratspace -s work run --label build -- cargo build
 ```
 
-Close that terminal. In a new one, check the build and read its output.
+Start an app, split a pane or arrange your panes in Space. Press
+<kbd>Leader</kbd>+<kbd>D</kbd> to detach. To return to the same desktop, run
 
 ```sh
-ratspace session list
+ratspace attach work
+```
+
+`open` creates the session if it doesn't exist. `attach` only opens an existing
+session. Leave out the name for a picker. In `ratspace open`, you can also
+type a new name and press <kbd>Enter</kbd>.
+
+## Manage sessions
+
+| To | Run |
+| --- | --- |
+| See which sessions have a viewer | `ratspace session list` |
+| Find a session's sockets and process ID | `ratspace session inspect work --json` |
+| List panes in a session | `ratspace -s work pane list` |
+| Disconnect the current viewer | `ratspace detach work` |
+| End the session and close its apps | `ratspace session stop work` |
+
+One viewer can attach at a time, on the same machine. The desktop resizes to
+fit the viewer and keeps its last size while detached. On a virtual console,
+Ratspace uses direct output if built with the `tty` feature.
+
+Inside a session, `ratspace detach` works without a name. If you have a custom
+`[bindings.multiplexer]` key list, add `{ key = "d", action = "Detach" }` to it.
+
+## Run without a display
+
+Start a build in the background and check it from another shell.
+
+```sh
+ratspace open work --headless
+ratspace -s work run --label build -- cargo build
 ratspace -s work wait build
 ratspace -s work capture -b build
 ```
 
-| To | Run |
-| --- | --- |
-| Create a new session and fail if it exists | `ratspace session create work --size 1280x720` |
-| Find its sockets and process ID | `ratspace session inspect work --json` |
-| List panes in a specific session | `ratspace --session work pane list` |
-| End the session and close its panes | `ratspace session stop work` |
+`open` also stays in the background with `--json` or when no display or console
+is available. To require a fresh session, use
+`ratspace session create work --size 1280x720`. The default size is 1920x1080.
+Graphical apps need Wayland shared-memory support.
 
-Use `-s` or `--session` with workspace commands to target an existing session.
-A missing name returns an error.
-`open` only applies `--size` to a new desktop. Closing the last pane leaves
-the session available for another command.
+To supervise the compositor yourself, run `ratspace --headless --session work`
+in the foreground. Omit `--session work` for a temporary workspace you control
+through the [CLI](api.md) or [API](protocol.md). Use the printed
+`RATSPACE_SOCKET` to target it. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop it.
 
 ## Session lifetime
 
-A session lives as long as its compositor. Stopping it or rebooting loses its state.
-On systems with a systemd user manager and `systemd-run`, Ratspace starts a user
-scope. To keep it running after your last logout, enable lingering for your
-account with `loginctl enable-linger "$USER"`. Elsewhere, logout behavior depends
-on your login manager.
+Closing the last pane brings you back to the splash screen. Press
+<kbd>Enter</kbd> to start a new shell. Stopping the compositor or rebooting
+ends the session. A plain `ratspace` launch still exits when you close its window.
 
-To supervise the process yourself, run `ratspace --headless --session work`
-in the foreground.
-
-## Run without a display
-
-Start a local workspace on a virtual Wayland output. The default size is
-1920x1080. You can pick a different size at launch.
-
-```sh
-ratspace --headless --size 1280x720
-```
-
-Leave it running and open another shell on the same machine. If several
-workspaces are running, set `export RATSPACE_SOCKET=/path/to/api.sock`
-using the path Ratspace printed.
-
-```sh
-ratspace component run explorer --pane pane-1
-ratspace component inspect pane-2
-ratspace run --label hello -- echo "Hello from Ratspace"
-ratspace wait hello
-ratspace capture -b hello
-```
-
-To try a graphical app, run `ratspace run -- alacritty` and check
-`ratspace app list`. Apps need Wayland shared-memory support. The virtual
-output has no viewer yet. Closing all panes keeps the workspace available
-for new commands. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the first shell to stop it.
+With a systemd user manager and `systemd-run`, Ratspace starts a user scope.
+To keep it running after your last logout, enable lingering with
+`loginctl enable-linger "$USER"`. Elsewhere, logout behavior depends on your
+login manager.

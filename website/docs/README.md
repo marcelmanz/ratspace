@@ -32,8 +32,9 @@ Run `ratspace` from your desktop or a Linux virtual console. It opens a window
 on Wayland or X11 and automatically uses direct output on a console.
 Use `ratspace --tty` to force direct output. Both console options require the `tty` feature.
 
-On a server, [`ratspace open work`](sessions.md) starts a named
-desktop in the background. Control it from another shell on the same machine.
+To keep your desktop running after you close the window, start a
+[named session](sessions.md) with `ratspace open work` and return with
+`ratspace attach work`.
 
 ## Try it out
 
@@ -82,6 +83,7 @@ Hold <kbd>Leader</kbd> and press a key.
 | <kbd>W</kbd> | Close the app window |
 | <kbd>C</kbd> | Open the [component picker](components.md#open-a-component) |
 | <kbd>Space</kbd> | Enter or leave Space |
+| <kbd>D</kbd> | Detach from a named session |
 
 When moving or resizing, use the arrow keys and press <kbd>Enter</kbd> to finish.
 

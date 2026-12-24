@@ -48,10 +48,11 @@ Connect to the returned `socket` to manage sessions on the same machine.
 | `session.get` | None | Connected session or `null` for an unnamed desktop |
 | `session.create` | `name`, optional `size` | New session, or an error if the name is taken |
 | `session.open` | `name`, optional `size` | Existing session or a new one |
+| `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
 | `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
 
-Session records contain `name`, `pid`, `socket`, `wayland_display`, `width` and
-`height`. Names are case-sensitive and use 1 to 32 ASCII letters, digits,
+Session records contain `name`, `pid`, `socket`, `wayland_display`, `width`, `height`
+and `attached`. The size follows the viewer. Names are case-sensitive and use 1 to 32 ASCII letters, digits,
 dots, underscores or hyphens, starting with a letter or digit. Pass `size`
 as a string such as `"1280x720"`. It only applies at creation.
 
@@ -77,7 +78,10 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | `events.subscribe` | None | Snapshot and live updates |
 
 In a named session, the snapshot includes its name in `session`.
-The `output` object gives `width` and `height` in pixels and a `headless` flag.
+The `output` object gives `width` and `height` in pixels. For a named session,
+`headless` stays true because the compositor owns a virtual output.
+`output.attached` tracks the viewer. Attach, detach and resize changes appear
+in the workspace event stream.
 A filtered snapshot contains only the requested pane, its tab and its apps.
 A closed pane returns empty lists. If focus fails with `-32000`, exit Move
 or Resize mode or wait for the drag or view transition to finish, then retry.
