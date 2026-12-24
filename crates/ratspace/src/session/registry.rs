@@ -163,6 +163,24 @@ pub(crate) fn lookup(name: &Name) -> Result<Option<Info>> {
     Registry::open()?.get(name)
 }
 
+/// Wait only for an owner that already holds the lease but hasn't published yet.
+pub(super) fn wait_ready(name: &Name, deadline: std::time::Instant) -> Result<Option<Info>> {
+    loop {
+        {
+            let registry = Registry::open()?;
+            let info = registry.get(name)?;
+            if info.is_some() || !registry.path.join(name.as_str()).try_exists()? {
+                return Ok(info);
+            }
+        }
+        ensure!(
+            std::time::Instant::now() < deadline,
+            "session '{name}' is still starting"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 pub(crate) fn list() -> Result<Vec<Info>> {
     let registry = Registry::open()?;
     let mut sessions = Vec::new();

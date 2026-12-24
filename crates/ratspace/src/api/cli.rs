@@ -54,6 +54,13 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     #[command(hide = true)]
     Builtin { name: crate::components::Builtin },
+    #[command(hide = true)]
+    Host {
+        name: crate::session::Name,
+        size: crate::output::headless::VirtualSize,
+    },
+    /// Start or reuse a named local desktop in the background.
+    Open(session::Start),
     /// Manage local persistent desktops.
     Session {
         #[command(subcommand)]
@@ -214,6 +221,13 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     let mut params = json!({});
     let mut wait_timeout = None;
     let (method, target) = match command {
+        Command::Host { name, size } => return crate::session::host(name, size),
+        Command::Open(start) => {
+            if session_target || socket.is_some() {
+                bail!("pass the session name directly to open");
+            }
+            return session::start(start, true, json_output);
+        }
         Command::Session { command } => {
             if session_target || socket.is_some() {
                 bail!("pass the session name directly to the session command");
