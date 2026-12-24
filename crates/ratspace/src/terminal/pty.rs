@@ -7,7 +7,7 @@ use std::{
         unix::net::UnixStream,
     },
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
+    sync::mpsc::{Receiver, TryRecvError},
     thread::{self, JoinHandle},
 };
 
@@ -19,7 +19,10 @@ use smithay::reexports::rustix::{
     io::Errno,
 };
 
-use crate::{config, multiplexer::PaneHost};
+use crate::{
+    config,
+    multiplexer::{OutputSender, PaneHost},
+};
 
 /// Owns the shell PTY and relays its output to the app loop.
 pub struct PtySession {
@@ -119,7 +122,7 @@ impl PtySession {
         let child = ChildGuard::new(child);
 
         // Backpressure a noisy shell instead of building an unbounded output queue.
-        let (output_tx, output) = mpsc::sync_channel(64);
+        let (output_tx, output) = host.output_channel(64);
         let reader_thread = thread::Builder::new()
             .name("ratspace-pty-reader".into())
             .spawn(move || relay_output(reader, reader_fd, cancel_read, output_tx))
@@ -134,6 +137,10 @@ impl PtySession {
             cancel_reader: Some(cancel_write),
             child,
         })
+    }
+
+    pub(crate) fn has_pending_input(&self) -> bool {
+        !self.pending_input.is_empty()
     }
 
     pub(crate) fn has_input_capacity(&self, len: usize) -> bool {
@@ -285,7 +292,7 @@ fn relay_output(
     mut reader: impl Read,
     reader_fd: impl AsFd,
     cancel_read: impl AsFd,
-    output: SyncSender<Vec<u8>>,
+    output: OutputSender<Vec<u8>>,
 ) {
     let mut buffer = [0_u8; 8192];
     let mut fds = [
@@ -354,14 +361,14 @@ impl Drop for ChildGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::{sync::mpsc, time::Duration};
 
     #[test]
     fn relay_stops_on_cancel_with_pty_still_open() {
         let (reader, mut writer) = UnixStream::pair().unwrap();
         let reader_fd = reader.try_clone().unwrap();
         let (cancel_read, cancel_write) = UnixStream::pair().unwrap();
-        let (output_tx, output) = mpsc::sync_channel(1);
+        let (output_tx, output) = OutputSender::channel(1, None);
         let (done_tx, done) = mpsc::channel();
         let thread = thread::spawn(move || {
             relay_output(reader, reader_fd, cancel_read, output_tx);
@@ -383,7 +390,7 @@ mod tests {
         let (reader, mut writer) = UnixStream::pair().unwrap();
         let reader_fd = reader.try_clone().unwrap();
         let (cancel_read, _cancel_write) = UnixStream::pair().unwrap();
-        let (output_tx, output) = mpsc::sync_channel(0);
+        let (output_tx, output) = OutputSender::channel(0, None);
         let (done_tx, done) = mpsc::channel();
         let thread = thread::spawn(move || {
             relay_output(reader, reader_fd, cancel_read, output_tx);

@@ -217,6 +217,18 @@ impl Pane {
         output
     }
 
+    /// Next deadline when the host sleeps between events. Readers wake it on output.
+    pub(crate) fn next_poll(&self, focused: bool) -> Option<std::time::Instant> {
+        use std::time::{Duration, Instant};
+        match &self.content {
+            Content::Component(c) => Some(c.next_poll(focused)),
+            Content::Shell { pty, .. } if pty.has_pending_input() => {
+                Some(Instant::now() + Duration::from_millis(10))
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn is_open(&self) -> bool {
         self.open
     }

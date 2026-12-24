@@ -77,8 +77,7 @@ pub(crate) struct State {
     pub(super) host: PaneHost,
     /// Handle for publishing globals and managing connected clients.
     display_handle: DisplayHandle,
-    /// Signal used to stop the compositor event loop.
-    loop_signal: smithay::reexports::calloop::LoopSignal,
+    pub(super) stopped: bool,
     /// Time origin used for Wayland frame callbacks.
     start_time: Instant,
     /// Current output dimensions in physical pixels.
@@ -418,11 +417,12 @@ impl State {
         Ok(Self {
             host: PaneHost {
                 headless,
+                signal: event_loop.get_signal(),
                 display: socket_name,
                 environment: config.env.clone(),
             },
             display_handle,
-            loop_signal: event_loop.get_signal(),
+            stopped: false,
             start_time: Instant::now(),
             output_size: (1, 1),
             output: None,
@@ -601,7 +601,7 @@ impl State {
         if self.failure.is_none() {
             self.failure = Some(error);
         }
-        self.loop_signal.stop();
+        self.stop();
     }
 
     /// Returns the Wayland display handle used to publish backend globals.
@@ -888,7 +888,7 @@ impl State {
     }
 
     /// Stops the compositor event loop when the host output closes.
-    pub(crate) fn stop(&self) {
-        self.loop_signal.stop();
+    pub(crate) fn stop(&mut self) {
+        self.stopped = true;
     }
 }

@@ -6,10 +6,10 @@ pub(crate) mod state;
 mod status;
 mod transfers;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
-use smithay::reexports::calloop::{EventLoop, timer::Timer};
+use anyhow::{Context, Result};
+use smithay::reexports::calloop::EventLoop;
 
 use crate::{
     config::Config,
@@ -104,28 +104,6 @@ impl Compositor {
         )?);
         state.request_redraw();
 
-        self.event_loop
-            .handle()
-            .insert_source(
-                Timer::from_duration(Duration::from_millis(10)),
-                |_, _, state| {
-                    if let Err(error) = state.poll_shell() {
-                        state.stop_with_error(error.context("shell PTY failed"));
-                    }
-                    if let Err(error) = state.animate_panes() {
-                        state.stop_with_error(error.context("animate pane layout"));
-                    }
-                    if let Err(error) = state.animate_splash() {
-                        state.stop_with_error(error.context("animate startup splash"));
-                    }
-                    state.publish_api_events();
-                    smithay::reexports::calloop::timer::TimeoutAction::ToDuration(
-                        Duration::from_millis(10),
-                    )
-                },
-            )
-            .map_err(|error| anyhow!("watch shell PTY: {error:?}"))?;
-
         Ok(self)
     }
 
@@ -146,11 +124,35 @@ impl Compositor {
         Ok(())
     }
 
+    /// Interactive outputs keep their animation cadence. A headless workspace
+    /// sleeps until input, a reader wakeup or a specific deadline.
+    fn dispatch(&mut self) -> Result<()> {
+        let mut next = Some(Instant::now());
+        while !self.state.stopped {
+            let timeout = next.map(|due: Instant| due.saturating_duration_since(Instant::now()));
+            self.event_loop
+                .dispatch(timeout, &mut self.state)
+                .context("dispatch compositor events")?;
+            if self.state.stopped {
+                break;
+            }
+            if self.state.host.headless {
+                let panes = self.state.poll_shell()?;
+                let events = self.state.publish_api_events();
+                next = panes.into_iter().chain(events).min();
+            } else if next.is_none_or(|due| Instant::now() >= due) {
+                self.state.poll_shell()?;
+                self.state.animate_panes()?;
+                self.state.animate_splash()?;
+                self.state.publish_api_events();
+                next = Some(Instant::now() + Duration::from_millis(10));
+            }
+        }
+        Ok(())
+    }
+
     fn run_loop(mut self) -> Result<()> {
-        let result = self
-            .event_loop
-            .run(None, &mut self.state, |_| {})
-            .context("run compositor event loop");
+        let result = self.dispatch();
 
         // The last pane can stop the event loop before its cleanup worker runs.
         for reaper in self.state.pty_reapers.drain(..) {

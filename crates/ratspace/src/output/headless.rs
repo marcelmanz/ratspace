@@ -1,9 +1,20 @@
 //! A virtual Wayland output. Keep client buffers in Smithay until a viewer needs pixels.
-use std::{cell::Cell, io::Write, os::unix::net::UnixStream, rc::Rc, str::FromStr, time::Duration};
+use std::{
+    cell::Cell,
+    io::{Read, Write},
+    os::unix::net::UnixStream,
+    rc::Rc,
+    str::FromStr,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow};
 use signal_hook::{
-    consts::{SIGINT, SIGTERM},
+    consts::{SIGCHLD, SIGINT, SIGTERM},
     low_level::pipe,
 };
 use smithay::{
@@ -94,15 +105,25 @@ pub(crate) fn init(
 // leaves the signal mask of subsequently launched shells and apps untouched.
 fn stop_on_signal(event_loop: &EventLoop<'static, State>) -> Result<()> {
     let (reader, writer) = UnixStream::pair().context("create shutdown signal pipe")?;
-    pipe::register(SIGINT, writer.try_clone()?)?;
-    pipe::register(SIGTERM, writer)?;
+    let stopping = Arc::new(AtomicBool::new(false));
+    for signal in [SIGINT, SIGTERM] {
+        signal_hook::flag::register(signal, stopping.clone())?;
+        pipe::register(signal, writer.try_clone()?)?;
+    }
+    // A child may close all its PTY descriptors well before exiting.
+    pipe::register(SIGCHLD, writer)?;
+    reader.set_nonblocking(true)?;
     event_loop
         .handle()
         .insert_source(
             Generic::new(reader, Interest::READ, Mode::Level),
-            |_, _, state| {
-                state.stop();
-                Ok(PostAction::Remove)
+            move |_, reader, state| {
+                let mut pipe = &**reader;
+                let _ = pipe.read(&mut [0; 128]);
+                if stopping.load(Ordering::Relaxed) {
+                    state.stop();
+                }
+                Ok(PostAction::Continue)
             },
         )
         .map_err(|error| anyhow!("watch shutdown signals: {error:?}"))?;

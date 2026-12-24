@@ -5,15 +5,10 @@ use crate::{
     terminal::pty::OutputPoll,
 };
 use anyhow::{Context, Result};
+use std::time::{Duration, Instant};
 
 impl State {
-    /// Drains available shell output, parses it, and redraws changed cells.
-    pub(in crate::compositor) fn poll_shell(&mut self) -> Result<()> {
-        self.pty_reapers.retain(|reaper| !reaper.is_finished());
-        if self.idle() {
-            return Ok(());
-        }
-        let now = std::time::Instant::now();
+    fn tick_desktop(&mut self, now: Instant) -> Result<()> {
         self.repeat_pane_key(now)?;
         self.animate_bar(now);
         if let Some((started, _)) = self.notice {
@@ -24,7 +19,7 @@ impl State {
             {
                 self.notice = None;
                 self.request_redraw();
-            } else if elapsed < std::time::Duration::from_millis(160) {
+            } else if elapsed < Duration::from_millis(160) {
                 self.request_redraw();
             }
         }
@@ -35,7 +30,7 @@ impl State {
                 && self.space.transition.is_none()
                 && let Some(interval) = self.star_interval
             {
-                let now = std::time::Instant::now();
+                let now = Instant::now();
                 let last = self.space.last_star_update.get_or_insert(now);
                 if now.duration_since(*last) >= interval {
                     *last = now;
@@ -56,10 +51,32 @@ impl State {
             }
         }
 
-        let mut changed = self
-            .terminal_renderer
-            .as_mut()
-            .is_some_and(|renderer| renderer.transfers.frame_due(now));
+        Ok(())
+    }
+
+    /// Parse output fairly. Return the next required wakeup, if any.
+    pub(in crate::compositor) fn poll_shell(&mut self) -> Result<Option<Instant>> {
+        self.pty_reapers.retain(|reaper| !reaper.is_finished());
+        if self.idle() {
+            return Ok(None);
+        }
+        let now = Instant::now();
+        let headless = self.host.headless;
+        if headless {
+            if self.space.camera_animation.is_some() {
+                self.animate_space()?;
+            }
+        } else {
+            self.tick_desktop(now)?;
+        }
+        let focused = self.focused_pane_id().filter(|_| self.pane_mode.is_none());
+        let mut next = None;
+        let mut more = false;
+        let mut changed = !headless
+            && self
+                .terminal_renderer
+                .as_mut()
+                .is_some_and(|renderer| renderer.transfers.frame_due(now));
         let mut layout_changed = false;
         let mut pane_ids: Vec<_> = self
             .multiplexer
@@ -71,25 +88,27 @@ impl State {
         let count = pane_ids.len();
         let start = self.shell_poll_cursor.checked_rem(count).unwrap_or(0);
         pane_ids.rotate_left(start);
-        let poll_start = std::time::Instant::now();
+        let poll_start = Instant::now();
         let mut visited = 0;
-        let check_titles = now >= self.next_title_check;
+        let check_titles = !headless && now >= self.next_title_check;
         if check_titles {
-            self.next_title_check = now + std::time::Duration::from_millis(400);
+            self.next_title_check = now + Duration::from_millis(400);
         }
-        let tabs_visible = self.space.visible && self.tab_overlay().is_some();
+        let tabs_visible = !headless && self.space.visible && self.tab_overlay().is_some();
         for (pane_id, component) in pane_ids {
             visited += 1;
             let mut chunks = 0;
-            let visible = !self.space.visible || self.space_terminal_visible(pane_id);
+            let visible =
+                !headless && (!self.space.visible || self.space_terminal_visible(pane_id));
             let watch_tab = !visible && tabs_visible;
-            let pane_visible = (component || check_titles)
-                && visible
-                && (self.space.visible
-                    || self
-                        .multiplexer
-                        .as_ref()
-                        .is_some_and(|mux| mux.pane_is_visible(pane_id)));
+            let pane_visible = (headless && component)
+                || (component || check_titles)
+                    && visible
+                    && (self.space.visible
+                        || self
+                            .multiplexer
+                            .as_ref()
+                            .is_some_and(|mux| mux.pane_is_visible(pane_id)));
             loop {
                 let output = {
                     let Some(pane) = self
@@ -105,7 +124,15 @@ impl State {
                     if check_titles && chunks == 0 && pane_visible {
                         changed |= pane.refresh_title();
                     }
-                    pane.poll_output(pane_visible, focused == Some(pane_id))
+                    let focused = focused == Some(pane_id);
+                    let output = pane.poll_output(pane_visible, focused);
+                    if headless
+                        && !matches!(output, OutputPoll::Data(_) | OutputPoll::Closed)
+                        && let Some(due) = pane.next_poll(focused)
+                    {
+                        next = Some(next.map_or(due, |current: Instant| current.min(due)));
+                    }
+                    output
                 };
                 match output {
                     OutputPoll::Data(bytes) => {
@@ -123,14 +150,13 @@ impl State {
                         }
                         changed |= visible || (watch_tab && before != marker(pane));
                         // Yield to input even if a PTY continuously produces output.
-                        if chunks >= 4
-                            || poll_start.elapsed() >= std::time::Duration::from_millis(4)
-                        {
+                        if chunks >= 4 || poll_start.elapsed() >= Duration::from_millis(4) {
+                            more = true;
                             break;
                         }
                     }
                     OutputPoll::Redraw => {
-                        changed |= pane_visible;
+                        changed |= !headless && pane_visible;
                         break;
                     }
                     OutputPoll::Empty => break,
@@ -138,41 +164,16 @@ impl State {
                         if component {
                             // Drop stale pointer grabs and restore focus just as for an explicit close.
                             self.finish_close_pane(pane_id)?;
-                            return Ok(());
+                            return Ok(Some(Instant::now()));
                         }
-                        let closed_pane_id = pane_id;
-                        self.closing_panes.remove(&closed_pane_id);
-                        self.forget_pane(closed_pane_id)?;
-                        let previous_active =
-                            self.multiplexer.as_ref().map(Multiplexer::active_pane_id);
-                        self.begin_pane_animation();
-                        let (mut pane, replacement_pane_id) = self
-                            .multiplexer
-                            .as_mut()
-                            .and_then(|multiplexer| multiplexer.remove_closed_pane(closed_pane_id))
-                            .context("closed pane disappeared")?;
-                        let code = pane.wait()?;
-                        self.api.complete(closed_pane_id, &pane, code);
-                        if let Some(replacement_pane_id) = replacement_pane_id {
-                            for (_, assigned_pane_id) in &mut self.window_panes {
-                                if *assigned_pane_id == closed_pane_id {
-                                    *assigned_pane_id = replacement_pane_id;
-                                }
-                            }
-                        } else {
-                            self.window_panes.retain(|(_, assigned_pane_id)| {
-                                *assigned_pane_id != closed_pane_id
-                            });
-                        }
-                        self.finish_pane_animation();
-                        self.focus_after_close(previous_active);
+                        self.reap_shell(pane_id)?;
                         layout_changed = true;
                         changed = true;
                         break;
                     }
                 }
             }
-            if poll_start.elapsed() >= std::time::Duration::from_millis(4) {
+            if (chunks > 0 || layout_changed) && poll_start.elapsed() >= Duration::from_millis(4) {
                 break;
             }
         }
@@ -195,6 +196,37 @@ impl State {
         {
             self.return_to_splash()?;
         }
+        // A bounded drain may consume the only wakeup for several queued messages.
+        if more || visited < count || layout_changed {
+            next = Some(Instant::now());
+        }
+        Ok(next)
+    }
+
+    fn reap_shell(&mut self, closed_pane_id: crate::multiplexer::PaneId) -> Result<()> {
+        self.closing_panes.remove(&closed_pane_id);
+        self.forget_pane(closed_pane_id)?;
+        let previous_active = self.multiplexer.as_ref().map(Multiplexer::active_pane_id);
+        self.begin_pane_animation();
+        let (mut pane, replacement_pane_id) = self
+            .multiplexer
+            .as_mut()
+            .and_then(|multiplexer| multiplexer.remove_closed_pane(closed_pane_id))
+            .context("closed pane disappeared")?;
+        let code = pane.wait()?;
+        self.api.complete(closed_pane_id, &pane, code);
+        if let Some(replacement_pane_id) = replacement_pane_id {
+            for (_, assigned_pane_id) in &mut self.window_panes {
+                if *assigned_pane_id == closed_pane_id {
+                    *assigned_pane_id = replacement_pane_id;
+                }
+            }
+        } else {
+            self.window_panes
+                .retain(|(_, assigned_pane_id)| *assigned_pane_id != closed_pane_id);
+        }
+        self.finish_pane_animation();
+        self.focus_after_close(previous_active);
         Ok(())
     }
 }

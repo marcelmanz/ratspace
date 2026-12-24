@@ -31,6 +31,7 @@ pub(super) struct Component {
     pub size: (u16, u16),
     sent_size: Option<(u16, u16)>,
     next_tick: Instant,
+    drain_pending: bool,
 }
 
 impl Component {
@@ -82,7 +83,7 @@ impl Component {
         let mut stdin = BufWriter::new(child.stdin.take().unwrap());
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let (input, requests) = mpsc::sync_channel(128);
-        let (frames, output) = mpsc::sync_channel(FRAME_QUEUE);
+        let (frames, output) = host.output_channel(FRAME_QUEUE);
         let component = Self {
             name: name.to_owned(),
             scope,
@@ -94,6 +95,7 @@ impl Component {
             statuses: Statuses::default(),
             size: (1, 1),
             sent_size: None,
+            drain_pending: false,
             next_tick: Instant::now() + protocol::TICK_INTERVAL,
         };
         thread::Builder::new()
@@ -158,6 +160,16 @@ impl Component {
         }
     }
 
+    pub fn next_poll(&self, focused: bool) -> Instant {
+        if self.drain_pending {
+            return Instant::now();
+        }
+        if self.sent_size != Some(self.size) || focused != self.focused {
+            return Instant::now() + std::time::Duration::from_millis(10);
+        }
+        self.next_tick
+    }
+
     pub fn poll(&mut self, visible: bool, focused: bool) -> OutputPoll {
         if self.sent_size != Some(self.size) {
             self.resize(self.size.0, self.size.1);
@@ -177,6 +189,7 @@ impl Component {
             self.next_tick = Instant::now() + protocol::TICK_INTERVAL;
         }
         // Drain one queueful per poll. Apply all deltas in order but redraw only once.
+        self.drain_pending = false;
         let mut output = OutputPoll::Empty;
         for _ in 0..FRAME_QUEUE {
             match self.output.try_recv() {
@@ -189,10 +202,13 @@ impl Component {
                         output = OutputPoll::Redraw;
                     }
                 }
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => return output,
                 Err(TryRecvError::Disconnected) => return OutputPoll::Closed,
             }
         }
+        // A final frame and EOF can share one wakeup. Check the queue again
+        // after yielding to other panes, even if this batch had an old size.
+        self.drain_pending = true;
         output
     }
 }

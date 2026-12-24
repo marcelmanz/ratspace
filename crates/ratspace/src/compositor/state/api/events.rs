@@ -27,14 +27,17 @@ impl State {
         )
     }
 
-    pub(in crate::compositor) fn publish_api_events(&mut self) {
-        if self.api.subscribers.is_empty()
-            || self
-                .api
-                .last_check
-                .is_some_and(|last| last.elapsed() < Duration::from_millis(50))
-        {
-            return;
+    /// Return the end of the coalescing window so the final change is delivered
+    /// even if no more events arrive. Idle subscribers need no recurring timer.
+    pub(in crate::compositor) fn publish_api_events(&mut self) -> Option<Instant> {
+        if self.api.subscribers.is_empty() {
+            return None;
+        }
+        if let Some(last) = self.api.last_check {
+            let due = last + Duration::from_millis(50);
+            if Instant::now() < due {
+                return Some(due);
+            }
         }
         self.api.prune();
         if !self.api.subscribers.is_empty()
@@ -45,6 +48,7 @@ impl State {
                 self.api.snapshot = None;
             }
         }
+        None
     }
 }
 

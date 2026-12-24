@@ -15,7 +15,7 @@ use serde::Deserialize;
 use self::layout::PaneLayout;
 use crate::terminal::status::State as ProgramState;
 
-pub(crate) use host::PaneHost;
+pub(crate) use host::{OutputSender, PaneHost};
 pub(crate) use layout::SplitAxis;
 pub(crate) use movement::PaneMove;
 pub(crate) use pane::Pane;
