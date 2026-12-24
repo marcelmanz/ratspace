@@ -1,0 +1,204 @@
+//! Run the real binary and protocols without a window system, GPU or physical seat.
+#[path = "headless/client.rs"]
+mod client;
+
+use ratspace_component::workspace::request;
+use serde_json::{Value, json};
+use smithay::reexports::rustix::process::{Pid, Signal, kill_process};
+use std::{
+    fs::{self, File},
+    io::BufRead,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::Path,
+    process::{Child, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+const BIN: &str = env!("CARGO_BIN_EXE_ratspace");
+
+struct Workspace {
+    child: Child,
+    ready: Value,
+    _home: tempfile::TempDir,
+}
+
+impl Workspace {
+    fn start() -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let info = home.path().join("ready.json");
+        let child = Command::new(BIN)
+            .args(["--headless", "--json", "--size", "1280x720"])
+            .env("HOME", home.path())
+            .env("XDG_CONFIG_HOME", home.path())
+            .env("XDG_CONFIG_DIRS", home.path())
+            .env("SHELL", "/bin/sh")
+            .env_remove("XDG_RUNTIME_DIR")
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("WAYLAND_SOCKET")
+            .stdin(Stdio::null())
+            .stdout(File::create(&info).unwrap())
+            .spawn()
+            .unwrap();
+        let mut host = Self {
+            child,
+            ready: Value::Null,
+            _home: home,
+        };
+        until(|| {
+            assert!(
+                host.child.try_wait().unwrap().is_none(),
+                "workspace exited during startup"
+            );
+            let Ok(ready) = serde_json::from_slice(&fs::read(&info).unwrap()) else {
+                return false;
+            };
+            host.ready = ready;
+            true
+        });
+        host
+    }
+
+    fn socket(&self) -> &Path {
+        Path::new(self.ready["socket"].as_str().unwrap())
+    }
+
+    fn cli(&self, args: &[&str]) -> Value {
+        let output = Command::new(BIN)
+            .arg("--socket")
+            .arg(self.socket())
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice(&output.stdout).unwrap()
+    }
+
+    fn shutdown(&mut self) {
+        kill_process(Pid::from_raw(self.child.id() as i32).unwrap(), Signal::TERM).unwrap();
+        until(|| self.child.try_wait().unwrap().is_some_and(|s| s.success()));
+        assert!(!self.socket().parent().unwrap().exists());
+    }
+}
+
+impl Drop for Workspace {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn until(mut ready: impl FnMut() -> bool) {
+    let end = Instant::now() + Duration::from_secs(8);
+    while !ready() {
+        assert!(Instant::now() < end, "timed out waiting for workspace");
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn isolated_workspaces_manage_shells_components_and_the_empty_desktop() {
+    let mut host = Workspace::start();
+    let mut other = Workspace::start();
+    assert_ne!(host.socket(), other.socket());
+    assert_eq!(
+        host.socket().metadata().unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let initial = host.cli(&["workspace", "snapshot"]);
+    assert_eq!(
+        initial["output"],
+        json!({"headless":true,"width":1280,"height":720})
+    );
+    assert_eq!(initial["panes"][0]["id"], "pane-1");
+    let component = host.cli(&["component", "run", "explorer", "--pane", "pane-1"]);
+    assert_eq!(component["ready"], true);
+    let frame = host.cli(&["component", "inspect", "pane-2"]);
+    assert_eq!(frame["source_pane"], "pane-1");
+    assert!(!frame["text"].as_str().unwrap().trim().is_empty());
+    assert_eq!(other.cli(&["pane", "list"]).as_array().unwrap().len(), 1);
+    other.shutdown();
+
+    host.cli(&["mode", "space", "--fit"]);
+    assert_eq!(host.cli(&["workspace", "snapshot"])["mode"], "space");
+    host.cli(&["mode", "multiplexer"]);
+    host.cli(&["close", "pane-1"]);
+    until(|| host.cli(&["pane", "list"]) == json!([]));
+    host.cli(&[
+        "run",
+        "--label",
+        "job",
+        "--",
+        "sh",
+        "-c",
+        "read -r name; printf 'received=%s\\n' \"$name\"",
+    ]);
+    host.cli(&["send", "-b", "job", "--submit", "ratspace"]);
+    host.cli(&["wait", "job", "--timeout", "5"]);
+    assert!(
+        host.cli(&["capture", "-b", "job"])["text"]
+            .as_str()
+            .unwrap()
+            .contains("received=ratspace")
+    );
+    host.shutdown();
+}
+
+#[test]
+fn idle_subscriber_receives_delayed_output_and_exit_after_pty_eof() {
+    let mut host = Workspace::start();
+    let (_, mut reader) = request(
+        UnixStream::connect(host.socket()).unwrap(),
+        "events.subscribe",
+        &json!({}),
+    )
+    .unwrap();
+    // No API calls after launch until the compositor reports the exit. A reader
+    // must wake the loop even if its only signal was coalesced with other data.
+    let script = "sleep .15; yes x | head -c 100000; echo last-line; \
+                  exec </dev/null >/dev/null 2>&1; sleep .1; exit 7";
+    let job = host.cli(&["run", "--", "sh", "-c", script]);
+    let id = job["id"].as_str().unwrap();
+    let mut present = false;
+    loop {
+        let mut line = String::new();
+        assert_ne!(reader.read_line(&mut line).unwrap(), 0);
+        let event: Value = serde_json::from_str(&line).unwrap();
+        let panes = event["params"]["workspace"]["panes"].as_array().unwrap();
+        if panes.iter().any(|pane| pane["id"] == id) {
+            present = true;
+        } else if present {
+            break;
+        }
+    }
+    let capture = host.cli(&["capture", "-b", id]);
+    assert_eq!(capture["exit_code"], 7);
+    assert!(capture["text"].as_str().unwrap().contains("last-line"));
+    host.shutdown();
+}
+
+#[test]
+fn virtual_output_drives_a_native_wayland_window() {
+    let mut host = Workspace::start();
+    client::exercise(
+        UnixStream::connect(host.ready["wayland_display"].as_str().unwrap()).unwrap(),
+        || {
+            let apps = host.cli(&["app", "list"]);
+            assert_eq!(apps[0]["title"], "Virtual window");
+            assert_eq!(apps[0]["pane"], "pane-1");
+            host.cli(&["app", "focus", "app-1"]);
+            host.cli(&["mode", "space", "--fit"]);
+            assert!(host.cli(&["app", "inspect", "app-1"])["space"].is_object());
+            thread::sleep(Duration::from_millis(100));
+            host.cli(&["close", "pane-1"]);
+        },
+    );
+    until(|| host.cli(&["app", "list"]) == json!([]));
+    host.shutdown();
+}
