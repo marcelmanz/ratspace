@@ -172,7 +172,7 @@ impl TtyOutput {
 
         let redraw_backend = Rc::clone(&backend);
         let redraw_handle = loop_handle.clone();
-        state.set_redraw_requester(Rc::new(move || {
+        state.set_redraw_requester(Rc::new(move |_| {
             Self::request_redraw(&redraw_handle, &redraw_backend);
         }));
 

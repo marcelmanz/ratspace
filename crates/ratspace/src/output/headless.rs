@@ -77,26 +77,37 @@ pub(crate) fn init(
     );
 
     // Coalesce surface commits. No vblank timer runs when clients are idle.
-    let pending = Rc::new(Cell::new(false));
+    let pending = Rc::new(Cell::new(None::<(_, bool)>));
     let handle = event_loop.handle().downgrade();
-    state.set_redraw_requester(Rc::new(move || {
+    state.set_redraw_requester(Rc::new(move |background| {
         let Some(handle) = handle.upgrade() else {
             return;
         };
-        if pending.replace(true) {
-            return;
+        if let Some((token, was_background)) = pending.get() {
+            if background || !was_background {
+                return;
+            }
+            // Don't make a new viewer wait for a background frame.
+            handle.remove(token);
+            pending.set(None);
         }
+        // Keep Wayland animations progressing at a lower rate while detached.
+        // PTY, API and component wakeups are independent of this timer.
+        let period = if background {
+            Duration::from_millis(100)
+        } else {
+            Duration::from_nanos(1_000_000_000 / 60)
+        };
         let output = output.clone();
         let armed = pending.clone();
-        let frame = Timer::from_duration(Duration::from_nanos(1_000_000_000 / 60));
-        if let Err(error) = handle.insert_source(frame, move |_, _, state| {
-            armed.set(false);
+        match handle.insert_source(Timer::from_duration(period), move |_, _, state| {
+            armed.set(None);
             state.present_view(&output);
             state.send_frame_callbacks(&output);
             TimeoutAction::Drop
         }) {
-            pending.set(false);
-            eprintln!("ratspace: schedule virtual frame: {error:?}");
+            Ok(token) => pending.set(Some((token, background))),
+            Err(error) => eprintln!("ratspace: schedule virtual frame: {error:?}"),
         }
     }));
     stop_on_signal(event_loop)

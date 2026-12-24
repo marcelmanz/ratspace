@@ -103,7 +103,9 @@ ratspace -s work capture -b build
 is available. To require a fresh session, use
 `ratspace session create docs --size 1280x720`. This requires an unused name.
 New sessions default to 1920x1080. Restored sessions reuse their last size.
-Graphical apps need Wayland shared-memory support.
+Graphical apps need Wayland shared-memory support. While a named session is
+detached, Ratspace limits Wayland frame callbacks to 10 per second. Terminals
+and the API stay responsive.
 
 To supervise the compositor yourself, run `ratspace --headless --session work`
 in the foreground. Omit `--session work` for a temporary workspace you control

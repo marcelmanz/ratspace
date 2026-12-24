@@ -78,7 +78,7 @@ impl WinitOutput {
         let redraw_backend = Rc::clone(&backend);
         let pending_redraw = Rc::new(Cell::new(false));
         let deferred_redraw = Rc::clone(&pending_redraw);
-        state.set_redraw_requester(Rc::new(move || {
+        state.set_redraw_requester(Rc::new(move |_| {
             if let Ok(backend) = redraw_backend.try_borrow() {
                 backend.window().request_redraw();
             } else {

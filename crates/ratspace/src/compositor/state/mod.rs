@@ -170,8 +170,8 @@ pub(crate) struct State {
     keyboard_repeat_delay: Duration,
     /// Repeated shell key events per second; zero disables repetition.
     keyboard_repeat_rate: i32,
-    /// Callback that requests a frame from the host window.
-    redraw_requester: Option<Rc<dyn Fn()>>,
+    /// Schedule a frame. The flag marks a named session without a viewer.
+    redraw_requester: Option<Rc<dyn Fn(bool)>>,
     /// Validated keyboard bindings for shell pane actions.
     terminal_bindings: Vec<compositor_input::KeyBinding>,
     multiplexer_bindings: compositor_input::ModeBindings,
@@ -574,14 +574,14 @@ impl State {
     }
 
     /// Stores the host-window callback used to schedule a compositor frame.
-    pub(crate) fn set_redraw_requester(&mut self, requester: Rc<dyn Fn()>) {
+    pub(crate) fn set_redraw_requester(&mut self, requester: Rc<dyn Fn(bool)>) {
         self.redraw_requester = Some(requester);
     }
 
     /// Requests a frame from the host window when terminal or surface content changes.
     pub(super) fn request_redraw(&self) {
         if let Some(requester) = &self.redraw_requester {
-            requester();
+            requester(self.checkpoints.is_some() && self.attachment.is_none());
         }
     }
 
