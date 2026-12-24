@@ -54,8 +54,7 @@ impl State {
 
 impl WorkspaceApi {
     fn prune(&mut self) {
-        self.subscribers
-            .retain(|subscriber| subscriber.alive.strong_count() > 0);
+        self.subscribers.retain(Subscriber::connected);
         if self.subscribers.is_empty() {
             self.snapshot = None;
         }
@@ -73,7 +72,7 @@ impl WorkspaceApi {
                 "sequence": self.sequence, "type": "workspace.changed", "changes": changes, "workspace": snapshot
             }}));
             self.subscribers
-                .retain(|subscriber| subscriber.events.try_send(event.clone()).is_ok());
+                .retain(|subscriber| subscriber.send(event.clone()));
         }
         self.snapshot = Some(snapshot);
     }

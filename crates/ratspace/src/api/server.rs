@@ -1,11 +1,13 @@
 //! Local socket transport. The compositor owns and executes all requests.
+mod subscription;
+pub(crate) use subscription::Subscriber;
+
 use super::{MAX_REQUEST, REQUEST_TIMEOUT, Request, Response};
 use anyhow::{Context, Result};
 use serde_json::Value;
 use smithay::reexports::calloop::{
     EventLoop, Interest, Mode, PostAction, channel, generic::Generic,
 };
-use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
     fs::{self, Permissions},
     io::{BufWriter, Read, Write},
@@ -14,9 +16,9 @@ use std::{
         net::{UnixListener, UnixStream},
     },
     path::Path,
-    sync::{Arc, Weak, mpsc},
+    sync::{Arc, mpsc},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const MAX_CONNECTIONS: usize = 16;
@@ -26,11 +28,6 @@ pub(crate) struct Message {
     pub deadline: Instant,
     pub reply: mpsc::SyncSender<Response>,
     pub subscription: Option<Subscriber>,
-}
-
-pub(crate) struct Subscriber {
-    pub events: mpsc::SyncSender<Arc<Value>>,
-    pub alive: Weak<()>,
 }
 
 pub(crate) fn start<D: 'static>(
@@ -150,20 +147,13 @@ fn read_request(mut stream: &UnixStream) -> Result<Request, Response> {
 fn serve(stream: UnixStream, sender: channel::Sender<Message>) -> Result<()> {
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
     let mut events = None;
-    let mut subscription_alive = None;
     let response = match read_request(&stream) {
         Ok(request) => {
             let (reply, receiver) = mpsc::sync_channel(1);
             let subscription = if request.method == "events.subscribe" {
-                let (sender, receiver) = mpsc::sync_channel(16);
-                let alive = Arc::new(());
-                let weak = Arc::downgrade(&alive);
+                let (subscriber, receiver) = subscription::channel()?;
                 events = Some(receiver);
-                subscription_alive = Some(alive);
-                Some(Subscriber {
-                    events: sender,
-                    alive: weak,
-                })
+                Some(subscriber)
             } else {
                 None
             };
@@ -188,25 +178,7 @@ fn serve(stream: UnixStream, sender: channel::Sender<Message>) -> Result<()> {
     if response.error.is_none()
         && let Some(events) = events
     {
-        // A subscriber may half-close its write side after sending the request.
-        // Only a full hangup or a socket error ends an idle subscription.
-        let mut fds = [PollFd::new(&stream, PollFlags::empty())];
-        loop {
-            match events.recv_timeout(Duration::from_millis(250)) {
-                Ok(event) => {
-                    serde_json::to_writer(&mut writer, event.as_ref())?;
-                    writer.write_all(b"\n")?;
-                    writer.flush()?;
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {
-                    if poll(&mut fds, Some(&Timespec::default()))? != 0 {
-                        break;
-                    }
-                }
-            }
-        }
+        events.forward(&stream, writer)?;
     }
-    drop(subscription_alive);
     Ok(())
 }
