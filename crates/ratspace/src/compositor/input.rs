@@ -228,6 +228,7 @@ pub(super) fn crossterm_key(sym: Keysym) -> Option<KeyCode> {
     Some(match raw {
         keysyms::KEY_BackSpace => KeyCode::Backspace,
         keysyms::KEY_Tab => KeyCode::Tab,
+        keysyms::KEY_ISO_Left_Tab => KeyCode::BackTab,
         keysyms::KEY_Return => KeyCode::Enter,
         keysyms::KEY_Escape => KeyCode::Esc,
         keysyms::KEY_Home => KeyCode::Home,
@@ -381,6 +382,15 @@ mod tests {
             super::terminal_bindings(Some(&Default::default()))
                 .unwrap()
                 .is_empty()
+        );
+    }
+
+    #[test]
+    fn shift_tab_resolves_to_back_tab() {
+        use smithay::input::keyboard::Keysym;
+        assert_eq!(
+            super::crossterm_key(Keysym::ISO_Left_Tab),
+            Some(KeyCode::BackTab)
         );
     }
 
