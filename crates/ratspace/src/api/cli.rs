@@ -56,6 +56,8 @@ pub(crate) enum Command {
     #[command(hide = true)]
     Builtin { name: crate::components::Builtin },
     #[command(hide = true)]
+    ResumeComponent { name: String },
+    #[command(hide = true)]
     ResumePane {
         #[arg(last = true, required = true)]
         argv: Vec<String>,
@@ -248,6 +250,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     let mut params = json!({});
     let mut wait_timeout = None;
     let (method, target) = match command {
+        Command::ResumeComponent { name } => return crate::session::resume::component(name),
         Command::ResumePane { argv } => return crate::session::resume::confirm(argv),
         Command::Host { name, size, create } => return crate::session::host(name, size, create),
         Command::Open(start) => {

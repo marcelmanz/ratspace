@@ -17,6 +17,7 @@ use ratspace_component::workspace::Scope;
 #[derive(Clone, Copy)]
 pub(crate) struct Launch<'a> {
     pub name: &'a str,
+    pub confirm: bool,
     pub scope: Scope,
     pub file: Option<&'a str>,
 }

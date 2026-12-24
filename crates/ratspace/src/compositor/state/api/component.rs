@@ -109,7 +109,12 @@ impl State {
                 ));
             }
         };
-        let launch = crate::components::Launch { name, scope, file };
+        let launch = crate::components::Launch {
+            name,
+            scope,
+            file,
+            confirm: false,
+        };
         let mux = self
             .multiplexer
             .as_ref()

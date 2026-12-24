@@ -47,3 +47,57 @@ pub(crate) fn confirm(argv: Vec<String>) -> Result<()> {
     let shell = CommandBuilder::new_default_prog().get_shell();
     Err(Command::new(shell).exec().into())
 }
+
+/// Stay in the component's slot until the user authorizes its executable.
+/// Reload through the regular API so ownership and permissions are checked again.
+pub(crate) fn component(name: String) -> Result<()> {
+    use ratspace_component::prelude::*;
+
+    struct Prompt {
+        name: String,
+        error: Option<String>,
+    }
+    impl Component for Prompt {
+        fn render(&mut self, buf: &mut Buffer) {
+            let mut lines = vec![
+                Line::from("Restart this component?".yellow().bold()),
+                Line::from(self.name.as_str()),
+                Line::default(),
+                Line::from(vec![
+                    "y".yellow(),
+                    " Start    ".into(),
+                    "n".yellow(),
+                    " Close".into(),
+                ]),
+            ];
+            if let Some(error) = &self.error {
+                lines.push(Line::from(error.as_str().red()));
+            }
+            Paragraph::new(lines)
+                .wrap(widgets::Wrap { trim: false })
+                .render(buf.area, buf);
+        }
+        fn event(&mut self, event: Event) -> bool {
+            let Event::Key(key) = event else {
+                return false;
+            };
+            if key.kind != crossterm::event::KeyEventKind::Press {
+                return false;
+            }
+            match key.code {
+                KeyCode::Char('n' | 'N') | KeyCode::Esc => std::process::exit(0),
+                KeyCode::Char('y' | 'Y') => {
+                    let params = serde_json::json!({"id":std::env::var("RATSPACE_PANE").ok(),"component": self.name, "scope":Scope::current()});
+                    self.error = workspace::call("component.open", &params)
+                        .err()
+                        .map(|e| e.to_string());
+                    true
+                }
+                _ => false,
+            }
+        }
+    }
+
+    ratspace_component::run(Prompt { name, error: None })?;
+    Ok(())
+}

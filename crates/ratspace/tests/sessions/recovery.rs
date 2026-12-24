@@ -242,3 +242,41 @@ fn recognizes_active_agents_without_storing_their_original_arguments() {
     until(|| home.captured("pane-1").contains("[y/N]"));
     assert!(home.captured("pane-1").contains(id));
 }
+
+#[test]
+fn external_component_requires_approval_and_reuses_its_connections() {
+    use super::{UnixStream, request};
+    let home = Home::new();
+    let script = home.0.path().join("custom");
+    let runs = home.0.path().join("runs");
+    fs::write(
+        &script,
+        "#!/bin/sh\necho started >> runs\nexec \"$RATSPACE_BIN\" builtin activity\n",
+    )
+    .unwrap();
+    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+    let info = home.run(&["open", "work"]);
+    let stream = UnixStream::connect(info["socket"].as_str().unwrap()).unwrap();
+    request(
+        stream,
+        "component.open",
+        &json!({"component":script,"id":"pane-1"}),
+    )
+    .unwrap();
+    until(|| runs.exists());
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    let inspect = || home.run(&["component", "inspect", "pane-2"]);
+    assert!(
+        inspect()["text"]
+            .as_str()
+            .unwrap()
+            .contains("Restart this component?")
+    );
+    assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
+    home.run(&["send", "-b", "pane-2", "--key", "y"]);
+    until(|| fs::read_to_string(&runs).unwrap().lines().count() == 2);
+    let restored = inspect();
+    assert_eq!(restored["source_panes"], json!(["pane-1"]));
+    assert_eq!(restored["component"], json!(script));
+}

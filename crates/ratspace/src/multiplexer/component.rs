@@ -43,8 +43,17 @@ impl Component {
         id: PaneId,
         source: Option<PaneId>,
     ) -> Result<Self> {
-        let crate::components::Launch { name, scope, file } = launch;
-        let mut command = if crate::components::Builtin::recognizes(name) {
+        let crate::components::Launch {
+            name,
+            scope,
+            file,
+            confirm,
+        } = launch;
+        let mut command = if confirm {
+            let mut cmd = Command::new(std::env::current_exe()?);
+            cmd.args(["resume-component", name]);
+            cmd
+        } else if crate::components::Builtin::recognizes(name) {
             let mut cmd = Command::new(std::env::current_exe()?);
             cmd.args(["builtin", name]);
             cmd

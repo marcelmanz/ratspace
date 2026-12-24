@@ -68,16 +68,12 @@ impl Multiplexer {
                 }
                 continue;
             }
-            // An external executable is never started implicitly from a state file.
-            let component = pane
-                .component_name()
-                .filter(|name| Builtin::recognizes(name))
-                .map(|name| SavedComponent {
-                    name: name.to_owned(),
-                    scope: pane.scope().unwrap_or_default(),
-                    sources: pane.sources.clone(),
-                    file: pane.preview_file(),
-                });
+            let component = pane.component_name().map(|name| SavedComponent {
+                name: name.to_owned(),
+                scope: pane.scope().unwrap_or_default(),
+                sources: pane.sources.clone(),
+                file: pane.preview_file(),
+            });
             panes.push(SavedPane {
                 id,
                 cwd: None,
@@ -198,7 +194,9 @@ impl Layout {
             }
             if let Some(c) = &pane.component {
                 ensure!(
-                    Builtin::recognizes(&c.name)
+                    (Builtin::recognizes(&c.name)
+                        || (std::path::Path::new(&c.name).is_absolute()
+                            && !c.name.chars().any(char::is_control)))
                         && (c.scope == Scope::Workspace || !c.sources.is_empty())
                         && c.sources
                             .iter()
@@ -231,6 +229,7 @@ impl Layout {
             let mut pane = if let Some(c) = saved.component {
                 let launch = Launch {
                     name: &c.name,
+                    confirm: !Builtin::recognizes(&c.name),
                     scope: c.scope,
                     file: c.file.as_deref(),
                 };
