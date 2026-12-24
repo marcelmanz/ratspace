@@ -263,10 +263,30 @@ impl State {
         self.status_blocks.clear();
         self.status_ready_at = None;
         self.dismiss_splash();
+        // The next viewer may have a different keyboard and pointer. A modal
+        // grab left behind would also block control through the workspace API.
+        self.pane_mode = None;
+        self.pane_repeat = None;
+        self.notice = None;
+        self.tab_notice = None;
+        self.bar_animation = Default::default();
+        self.bar_key = None;
+        self.leader_pressed_at = None;
+        self.tab_swipe = Default::default();
+        self.terminal_scroll = Default::default();
         self.space.drag = None;
+        self.space.last_blank_click = None;
         self.space.pointer_to_app.clear();
+        self.space.pinch_scale = None;
+        self.space.pinch_remainder = 0.;
+        self.space.wheel_zoom_remainder = 0.;
+        self.space.pending_zoom = 0.;
+        self.space.terminal_entrances.clear();
+        self.space.exits.clear();
         self.terminal_mouse_button = None;
         self.dragged_pane = None;
+        self.drag_preview_area = None;
+        self.drag_target_pane = None;
         self.resize_drag = None;
         self.cancel_link();
         self.pointer_location = None;

@@ -357,3 +357,19 @@ fn switcher_restores_a_stopped_desktop_in_the_same_viewer() {
         "activity"
     );
 }
+
+#[test]
+fn disconnected_viewer_does_not_leave_the_desktop_in_resize_mode() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let peer = Viewer::attach(&info);
+    peer.key(64, true);
+    peer.key(27, true); // R
+    peer.key(27, false);
+    peer.key(64, false);
+    until(|| home.run(&["pane", "list"])[0]["focused"] == false);
+    drop(peer);
+    until(|| home.run(&["session", "inspect", "work"])["attached"] == false);
+    home.run(&["mode", "space"]);
+    assert_eq!(home.run(&["pane", "list"])[0]["focused"], true);
+}
