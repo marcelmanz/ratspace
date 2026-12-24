@@ -209,11 +209,16 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         ..
     } = cli;
     let command = command.context("API command is required")?;
-    let session_target = session.is_some();
+    // Clap checks conflicts within a subcommand, but global flags may be
+    // supplied on opposite sides of the command name.
+    if session.is_some() && socket.is_some() {
+        bail!("choose either --session or --socket");
+    }
+    let explicit_target = session.is_some() || socket.is_some();
     let inherited_socket = std::env::var_os("RATSPACE_SOCKET").map(PathBuf::from);
     // Pane IDs are local to the instance that spawned the shell. Discovery
     // can connect to a different instance with the same pane number.
-    let pane_context = if !session_target && socket.is_none() && inherited_socket.is_some() {
+    let pane_context = if !explicit_target && inherited_socket.is_some() {
         std::env::var("RATSPACE_PANE").ok()
     } else {
         None
@@ -223,13 +228,13 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     let (method, target) = match command {
         Command::Host { name, size } => return crate::session::host(name, size),
         Command::Open(start) => {
-            if session_target || socket.is_some() {
+            if explicit_target {
                 bail!("pass the session name directly to open");
             }
             return session::start(start, true, json_output);
         }
         Command::Session { command } => {
-            if session_target || socket.is_some() {
+            if explicit_target {
                 bail!("pass the session name directly to the session command");
             }
             return session::run(command, json_output);

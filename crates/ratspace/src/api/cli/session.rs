@@ -1,6 +1,9 @@
 //! Local session management also works before the first workspace exists.
-use anyhow::{Context, Result};
+use std::{os::unix::net::UnixStream, time::Instant};
+
+use anyhow::{Context, Result, ensure};
 use clap::{Args, Subcommand};
+use ratspace_component::workspace::{REQUEST_TIMEOUT, request};
 
 use crate::{
     output::headless::VirtualSize,
@@ -26,6 +29,8 @@ pub(crate) enum SessionCommand {
     List,
     /// Print the API socket, Wayland display and virtual output size.
     Inspect { name: Name },
+    /// End the named session and close its panes and apps.
+    Stop { name: Name },
 }
 
 pub(super) fn existing(name: &Name) -> Result<Info> {
@@ -55,6 +60,27 @@ fn describe(info: &Info, json: bool) -> Result<()> {
     Ok(())
 }
 
+fn stop(name: Name, json: bool) -> Result<()> {
+    let info = existing(&name)?;
+    let socket = UnixStream::connect(&info.socket).context("connect to session")?;
+    request(socket, "session.stop", &serde_json::json!({"name": name}))?;
+    // Allow immediate recreation. Don't wait for a replacement using the same name.
+    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    while session::lookup(&name)?.is_some_and(|s| s.socket == info.socket) {
+        ensure!(
+            Instant::now() < deadline,
+            "session '{name}' is still stopping"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    if json {
+        println!("{}", serde_json::json!({"stopped":name}));
+    } else {
+        println!("Stopped {name}");
+    }
+    Ok(())
+}
+
 pub(super) fn run(command: SessionCommand, json: bool) -> Result<()> {
     match command {
         SessionCommand::Create(options) => start(options, false, json),
@@ -70,5 +96,6 @@ pub(super) fn run(command: SessionCommand, json: bool) -> Result<()> {
             Ok(())
         }
         SessionCommand::Inspect { name } => describe(&existing(&name)?, json),
+        SessionCommand::Stop { name } => stop(name, json),
     }
 }

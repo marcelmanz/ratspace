@@ -88,7 +88,11 @@ impl State {
         event_loop
             .handle()
             .insert_source(receiver, |event, _, state| {
-                if let channel::Event::Msg(message) = event {
+                if let channel::Event::Msg(dispatch) = event {
+                    let server::Dispatch::Call(message) = dispatch else {
+                        state.stop();
+                        return;
+                    };
                     // A client that timed out must not change focus when the loop resumes.
                     if Instant::now() >= message.deadline {
                         return;
@@ -149,10 +153,28 @@ impl State {
         }
         match request.method.as_str() {
             "session.get" => Ok(json!(self.api.session)),
+            "session.stop" => {
+                let name = request.params["name"]
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid("session name required"))?;
+                if !self
+                    .api
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.name.as_str() == name)
+                {
+                    return Err(RpcError::not_found("session"));
+                }
+                Ok(json!({"stopping": name}))
+            }
             "ping" => Ok(json!({"version": 1})),
             "api.list" => Ok(json!([
                 {"method":"ping", "description":"Check the API version"},
                 {"method":"api.list", "description":"List API methods"},
+                {"method":"session.list", "description":"List local named sessions"},
+                {"method":"session.create", "description":"Start a new local session"},
+                {"method":"session.open", "description":"Start or reuse a local session"},
+                {"method":"session.stop", "description":"Stop this session by name"},
                 {"method":"session.get", "description":"Inspect this named session, if any"},
                 {"method":"workspace.snapshot", "description":"Read the workspace"},
                 {"method":"tab.list", "description":"List tabs"},

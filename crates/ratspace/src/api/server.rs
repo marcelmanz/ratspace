@@ -1,4 +1,5 @@
-//! Local socket transport. The compositor owns and executes all requests.
+//! Local socket transport. Workspace calls run on the compositor loop.
+mod session;
 mod subscription;
 pub(crate) use subscription::Subscriber;
 
@@ -23,6 +24,11 @@ use std::{
 
 const MAX_CONNECTIONS: usize = 16;
 
+pub(crate) enum Dispatch {
+    Call(Message),
+    Stop,
+}
+
 pub(crate) struct Message {
     pub request: Request,
     pub deadline: Instant,
@@ -33,7 +39,7 @@ pub(crate) struct Message {
 pub(crate) fn start<D: 'static>(
     event_loop: &EventLoop<'static, D>,
     path: &Path,
-    sender: channel::Sender<Message>,
+    sender: channel::Sender<Dispatch>,
 ) -> Result<()> {
     let listener = UnixListener::bind(path).context("bind API socket")?;
     fs::set_permissions(path, Permissions::from_mode(0o600)).context("protect API socket")?;
@@ -144,11 +150,21 @@ fn read_request(mut stream: &UnixStream) -> Result<Request, Response> {
     Ok(request)
 }
 
-fn serve(stream: UnixStream, sender: channel::Sender<Message>) -> Result<()> {
+fn serve(stream: UnixStream, sender: channel::Sender<Dispatch>) -> Result<()> {
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
     let mut events = None;
+    let mut stop = false;
     let response = match read_request(&stream) {
+        Ok(request)
+            if matches!(
+                request.method.as_str(),
+                "session.list" | "session.create" | "session.open"
+            ) =>
+        {
+            session::handle(request)
+        }
         Ok(request) => {
+            stop = request.method == "session.stop";
             let (reply, receiver) = mpsc::sync_channel(1);
             let subscription = if request.method == "events.subscribe" {
                 let (subscriber, receiver) = subscription::channel()?;
@@ -158,12 +174,12 @@ fn serve(stream: UnixStream, sender: channel::Sender<Message>) -> Result<()> {
                 None
             };
             sender
-                .send(Message {
+                .send(Dispatch::Call(Message {
                     request,
                     deadline: Instant::now() + REQUEST_TIMEOUT,
                     reply,
                     subscription,
-                })
+                }))
                 .map_err(|_| anyhow::anyhow!("compositor unavailable"))?;
             receiver
                 .recv_timeout(REQUEST_TIMEOUT)
@@ -175,6 +191,11 @@ fn serve(stream: UnixStream, sender: channel::Sender<Message>) -> Result<()> {
     serde_json::to_writer(&mut writer, &response)?;
     writer.write_all(b"\n")?;
     writer.flush()?;
+    // Only shut down after the compositor validated the target and the
+    // acknowledgement reached the socket. Never race exit against the reply.
+    if stop && response.error.is_none() {
+        let _ = sender.send(Dispatch::Stop);
+    }
     if response.error.is_none()
         && let Some(events) = events
     {
