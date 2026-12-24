@@ -495,7 +495,7 @@ impl State {
         scale_factor: f64,
     ) -> Result<()> {
         self.output_size = (width.max(1), height.max(1));
-        if let Some(viewer) = &self.viewer {
+        if let Some(viewer) = &mut self.viewer {
             if let Err(error) = viewer.resize(self.output_size, scale_factor) {
                 if self.terminal_renderer.is_none() {
                     return Err(error);

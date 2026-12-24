@@ -1,4 +1,5 @@
 //! Present a session through the current winit window or DRM output.
+mod input;
 mod switch;
 use super::State;
 use crate::{
@@ -16,6 +17,7 @@ use smithay::{
     utils::SERIAL_COUNTER,
 };
 use std::{
+    collections::VecDeque,
     io,
     os::{fd::OwnedFd, unix::net::UnixStream},
     rc::Rc,
@@ -23,8 +25,17 @@ use std::{
 
 pub(in crate::compositor) struct Viewer {
     socket: Rc<UnixStream>,
+    handle: LoopHandle<'static, State>,
+    pending: VecDeque<Request>,
     pub(in crate::compositor::state) cursor: CursorImageStatus,
     pub(in crate::compositor::state) frame: Option<Frame>,
+}
+
+impl Drop for Viewer {
+    fn drop(&mut self) {
+        // Wake and retire any watcher that still holds a duplicate descriptor.
+        let _ = self.socket.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 impl Viewer {
@@ -32,18 +43,21 @@ impl Viewer {
         event_loop: &EventLoop<'static, State>,
         info: &Info,
     ) -> Result<Self> {
-        Self::new(wire::connect(info)?).watch(&event_loop.handle())
+        Self::new(wire::connect(info)?, &event_loop.handle()).watch()
     }
 
-    fn new(socket: UnixStream) -> Self {
+    fn new(socket: UnixStream, handle: &LoopHandle<'static, State>) -> Self {
         Self {
             socket: Rc::new(socket),
+            handle: handle.clone(),
+            pending: VecDeque::new(),
             cursor: CursorImageStatus::default_named(),
             frame: None,
         }
     }
 
-    fn watch(self, handle: &LoopHandle<'static, State>) -> Result<Self> {
+    fn watch(self) -> Result<Self> {
+        let handle = &self.handle;
         let weak = handle.downgrade();
         let active = Rc::downgrade(&self.socket);
         handle
@@ -84,7 +98,7 @@ impl Viewer {
     }
 
     pub(in crate::compositor::state) fn resize(
-        &self,
+        &mut self,
         (width, height): (i32, i32),
         scale: f64,
     ) -> Result<()> {
@@ -96,15 +110,11 @@ impl Viewer {
             .min(1.);
         let width = (f64::from(width) * factor).floor().max(320.) as i32;
         let height = (f64::from(height) * factor).floor().max(200.) as i32;
-        wire::send(
-            &self.socket,
-            &Request::Resize {
-                width,
-                height,
-                scale,
-            },
-            None,
-        )?;
+        self.send(Request::Resize {
+            width,
+            height,
+            scale,
+        })?;
         Ok(())
     }
 }
@@ -127,7 +137,7 @@ impl State {
                     .as_mut()
                     .context("missing initial shared frame")?
                     .update((width, height), damage)?;
-                wire::send(&viewer.socket, &Request::Ready, None)?;
+                viewer.send(Request::Ready)?;
                 // A stationary pointer sends no motion when a viewer opens
                 // or resizes. Seed hit testing before the next button press.
                 if resized
@@ -161,8 +171,8 @@ impl State {
     }
 
     pub(in crate::compositor::state) fn forward(&mut self, request: Request) {
-        if let Some(viewer) = &self.viewer
-            && let Err(e) = wire::send(&viewer.socket, &request, None)
+        if let Some(viewer) = &mut self.viewer
+            && let Err(e) = viewer.send(request)
         {
             self.viewer_disconnected(e);
         }

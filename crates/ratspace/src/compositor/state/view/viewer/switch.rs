@@ -1,12 +1,12 @@
 //! Hand the same output between live sessions and restore a borrowed desktop.
 use super::{State, Viewer};
-use crate::session::wire::{self, Request};
+use crate::session::wire::Request;
 use anyhow::{Context, Result};
 use smithay::{
     backend::input::KeyState, input::keyboard::FilterResult, reexports::calloop::LoopHandle,
     utils::SERIAL_COUNTER,
 };
-use std::{io, net::Shutdown, os::unix::net::UnixStream};
+use std::{io, os::unix::net::UnixStream};
 
 impl State {
     pub(crate) fn viewing_session(&self) -> bool {
@@ -18,22 +18,18 @@ impl State {
         handle: &LoopHandle<'static, State>,
         socket: UnixStream,
     ) -> Result<()> {
-        let next = Viewer::new(socket);
+        let mut next = Viewer::new(socket, handle);
         let output = self.output.as_ref().context("no active display")?;
         next.resize(self.output_size, output.current_scale().fractional_scale())?;
         let focus = self.host_clipboard_focus();
         if let Some(focused) = focus {
-            wire::send(&next.socket, &Request::Clipboard, None)?;
-            wire::send(&next.socket, &Request::Focus(focused), None)?;
+            next.send(Request::Clipboard)?;
+            next.send(Request::Focus(focused))?;
         }
         if let Some(keyboard) = self.seat.get_keyboard() {
-            wire::send(
-                &next.socket,
-                &Request::CapsLock(keyboard.modifier_state().caps_lock),
-                None,
-            )?;
+            next.send(Request::CapsLock(keyboard.modifier_state().caps_lock))?;
         }
-        let next = next.watch(handle)?;
+        let next = next.watch()?;
         if self.viewer.is_none() {
             // A plain desktop can lend its output to a session. Release its
             // shortcuts before routing input to the guest.
@@ -66,9 +62,7 @@ impl State {
     }
 
     pub(super) fn leave_viewer(&mut self, error: Option<anyhow::Error>) {
-        if let Some(viewer) = self.viewer.take() {
-            let _ = viewer.socket.shutdown(Shutdown::Both);
-        }
+        self.viewer = None;
         if self.terminal_renderer.is_none() {
             return match error {
                 Some(e) => self.stop_with_error(e),
