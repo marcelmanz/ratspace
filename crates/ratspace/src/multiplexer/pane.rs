@@ -3,7 +3,10 @@ mod title;
 use anyhow::Result;
 use crossterm::event::Event;
 use ratatui::buffer::Buffer;
-use std::{path::Path, thread};
+use std::{
+    path::{Path, PathBuf},
+    thread,
+};
 
 use super::{PaneHost, PaneId, component::Component};
 use crate::terminal::{
@@ -12,13 +15,20 @@ use crate::terminal::{
     status::Statuses,
 };
 
+/// Explicit commands may change directory after launch. Keep their arguments
+/// and starting directory together until the user dismisses the recipe.
+pub(crate) struct Resume {
+    pub(super) argv: Vec<String>,
+    pub(super) cwd: PathBuf,
+}
+
 /// A layout leaf owns either a shell session or a native component.
 pub(crate) struct Pane {
     /// Text scale relative to the workspace grid, independent of the Space camera.
     pub font_scale: f32,
     pub label: Option<String>,
     pub command: Option<String>,
-    pub resume: Option<Vec<String>>,
+    pub resume: Option<Resume>,
     pub sources: Vec<PaneId>,
     pub output: serde_json::Value,
     title: String,
@@ -67,7 +77,10 @@ impl Pane {
             label: spec.and_then(|s| s.label.clone()),
             sources: vec![],
             output: serde_json::Value::Null,
-            resume: spec.filter(|s| s.resume).map(|s| s.argv.clone()),
+            resume: spec.filter(|s| s.resume).map(|s| Resume {
+                argv: s.argv.clone(),
+                cwd: s.cwd.clone(),
+            }),
             command: spec.and_then(|s| s.argv.first().cloned()),
             content: Content::Shell {
                 terminal: Box::new(Terminal::new(cols, rows)?),

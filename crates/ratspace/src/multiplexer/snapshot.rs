@@ -78,10 +78,10 @@ impl Multiplexer {
             });
             panes.push(SavedPane {
                 id,
-                cwd: None,
+                cwd: pane.resume.as_ref().map(|r| r.cwd.clone()),
                 label: pane.label.clone(),
                 font_scale: pane.font_scale,
-                resume: pane.resume.clone(),
+                resume: pane.resume.as_ref().map(|r| r.argv.clone()),
                 pid: pane.process_id(),
                 foreground: pane.foreground_pid(),
                 component,
@@ -124,6 +124,11 @@ impl Layout {
                 && let Some(args) = crate::agent::resume(pid)
             {
                 pane.resume = Some(args);
+                // An agent resume uses the project it is running in.
+                pane.cwd = None;
+            }
+            if pane.cwd.is_some() {
+                continue;
             }
             pane.cwd = pane.foreground.into_iter().chain(pane.pid).find_map(|pid| {
                 fs::read_link(format!("/proc/{pid}/cwd"))

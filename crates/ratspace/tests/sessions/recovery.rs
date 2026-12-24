@@ -369,3 +369,28 @@ fn restoring_sparse_ids_keeps_new_panes_in_creation_order() {
     assert_eq!(panes[0]["id"], "pane-1000001");
     assert_eq!(panes[1]["id"], "pane-1000002");
 }
+
+#[test]
+fn explicit_resume_reuses_the_launch_directory_after_the_command_changes_directory() {
+    let home = Home::new();
+    let dir = home.0.path().join("child");
+    fs::create_dir(&dir).unwrap();
+    home.run(&["open", "work"]);
+    home.run(&[
+        "run",
+        "--resume",
+        "--label",
+        "build",
+        "--",
+        "sh",
+        "-c",
+        "cd child && echo started >> runs && exec sleep 60",
+    ]);
+    let runs = dir.join("runs");
+    until(|| runs.exists());
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    until(|| home.captured("build").contains("[y/N]"));
+    home.send("build", "y");
+    until(|| fs::read_to_string(&runs).unwrap().lines().count() == 2);
+}
