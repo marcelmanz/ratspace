@@ -58,6 +58,7 @@ impl Registry {
             wayland_display: path.join(format!("wl-{nonce:x}")),
             width: size.width,
             height: size.height,
+            attached: false,
         };
         Ok(Lease {
             path,

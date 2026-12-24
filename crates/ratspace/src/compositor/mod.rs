@@ -183,6 +183,9 @@ impl Compositor {
             if self.state.stopped {
                 break;
             }
+            if let RuntimeDir::Named(lease) = &mut self.runtime {
+                self.state.sync_session(lease);
+            }
             let was_detached = detached;
             detached = self.state.detached();
             if was_detached != detached {

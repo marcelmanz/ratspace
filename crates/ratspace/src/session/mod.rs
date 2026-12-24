@@ -59,6 +59,8 @@ pub(crate) struct Info {
     pub wayland_display: PathBuf,
     pub width: i32,
     pub height: i32,
+    #[serde(default)]
+    pub attached: bool,
 }
 
 #[cfg(test)]

@@ -124,6 +124,22 @@ impl State {
         Ok(())
     }
 
+    /// Keep discovery cheap for other processes. Publish a new record only
+    /// on attachment changes or when the output actually changes size.
+    pub(in crate::compositor) fn sync_session(&mut self, lease: &mut crate::session::Lease) {
+        let attached = !self.detached();
+        let info = &mut lease.info;
+        if info.attached == attached && (info.width, info.height) == self.output_size {
+            return;
+        }
+        info.attached = attached;
+        (info.width, info.height) = self.output_size;
+        self.api.session = Some(info.clone());
+        if let Err(e) = lease.publish() {
+            eprintln!("ratspace: update session record: {e:#}");
+        }
+    }
+
     fn api_request(&mut self, request: &Request) -> Result<Value, RpcError> {
         if matches!(
             request.method.as_str(),

@@ -165,6 +165,7 @@ impl State {
         }});
         if let Some(session) = &self.api.session {
             snapshot["session"] = json!(session.name);
+            snapshot["output"]["attached"] = json!(!self.detached());
         }
         snapshot["tabs"] = Value::Array(tabs);
         snapshot["panes"] = Value::Array(panes);
