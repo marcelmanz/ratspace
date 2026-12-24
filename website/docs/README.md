@@ -32,6 +32,8 @@ Run `ratspace` from your desktop or a Linux virtual console. It opens a window
 on Wayland or X11 and automatically uses direct output on a console.
 Use `ratspace --tty` to force direct output. Both console options require the `tty` feature.
 
+On a server, run [`ratspace --headless`](api.md#run-without-a-display) and control the workspace from another shell.
+
 ## Try it out
 
 Hold your [<kbd>Leader</kbd> key](#configuration) for shortcuts.

@@ -10,6 +10,32 @@ to try the examples.
 alias ratspace='"$RATSPACE_BIN"'
 ```
 
+## Run without a display
+
+Start a local workspace on a virtual Wayland output. The default size is
+1920x1080. You can pick a different size at launch.
+
+```sh
+ratspace --headless --size 1280x720
+```
+
+Leave it running and open another shell on the same machine. If several
+workspaces are running, set `export RATSPACE_SOCKET=/path/to/api.sock`
+using the path Ratspace printed.
+
+```sh
+ratspace component run explorer --pane pane-1
+ratspace component inspect pane-2
+ratspace run --label hello -- echo "Hello from Ratspace"
+ratspace wait hello
+ratspace capture -b hello
+```
+
+To try a graphical app, run `ratspace run -- alacritty` and check
+`ratspace app list`. Apps need Wayland shared-memory support. The virtual
+output has no viewer yet. Closing all panes keeps the workspace available
+for new commands. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> in the first shell to stop it.
+
 ## Find a pane
 
 ```sh

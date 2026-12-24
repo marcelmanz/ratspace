@@ -17,6 +17,11 @@ The CLI uses `--socket PATH`, then `RATSPACE_SOCKET`, then discovery in
 `$XDG_RUNTIME_DIR` or `/tmp`. Specify the socket if you run several desktops.
 With an explicit socket, pass the target pane ID too.
 
+For scripts, `ratspace --headless --json` writes one line to stdout when
+the workspace is ready. It contains `pid`, `socket`, `wayland_display`, `width`
+and `height`. Pass `socket` to the CLI or connect to it directly. Wayland
+clients can use the absolute `wayland_display` path as `WAYLAND_DISPLAY`.
+
 > Keep the socket private. Anyone with access can read screens, send input
 > and run commands as your user.
 
@@ -40,7 +45,7 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | --- | --- | --- |
 | `ping` | None | API version |
 | `api.list` | None | Methods and descriptions |
-| `workspace.snapshot` | Optional pane `id` | View, tabs, panes and apps |
+| `workspace.snapshot` | Optional pane `id` | View, output, tabs, panes and apps |
 | `workspace.mode` | `mode`, optional `fit` | Switch to `multiplexer` or `space` |
 | `tab.list`, `pane.list`, `app.list` | None | All matching objects |
 | `tab.get`, `pane.get`, `app.get` | Optional `id` | Selected object by default |
@@ -49,6 +54,7 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | `timeline.list` | Optional pane `id` | Recent events, newest first |
 | `events.subscribe` | None | Snapshot and live updates |
 
+The `output` object gives `width` and `height` in pixels and a `headless` flag.
 A filtered snapshot contains only the requested pane, its tab and its apps.
 A closed pane returns empty lists. If focus fails with `-32000`, exit Move
 or Resize mode or wait for the drag or view transition to finish, then retry.
