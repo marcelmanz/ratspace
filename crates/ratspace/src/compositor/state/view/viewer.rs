@@ -102,6 +102,7 @@ impl State {
                 height,
                 damage,
             } => {
+                let resized = fd.is_some();
                 if let Some(fd) = fd {
                     viewer.frame = Some(Frame::new(fd, width, height)?);
                 }
@@ -111,6 +112,20 @@ impl State {
                     .context("missing initial shared frame")?
                     .update((width, height), damage)?;
                 wire::send(&viewer.socket, &Request::Ready, None)?;
+                // A stationary pointer sends no motion when a viewer opens
+                // or resizes. Seed hit testing before the next button press.
+                if resized
+                    && let Some((x, y)) = self.pointer_location
+                    && let Some(size) = self
+                        .output
+                        .as_ref()
+                        .and_then(|output| self.output_geometry_size(output))
+                {
+                    self.forward(Request::Pointer(Pointer::position(
+                        x / f64::from(size.w.max(1)),
+                        y / f64::from(size.h.max(1)),
+                    )));
+                }
                 self.request_redraw();
             }
             Reply::Cursor(icon) => {

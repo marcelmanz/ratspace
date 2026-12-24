@@ -494,6 +494,14 @@ impl State {
         self.output_size = (width.max(1), height.max(1));
         if let Some(viewer) = &self.viewer {
             viewer.resize(self.output_size, scale_factor)?;
+            if self.software_cursor && self.pointer_location.is_none() {
+                // A previous viewer may have left a different keyboard lock state.
+                let caps = self
+                    .seat
+                    .get_keyboard()
+                    .is_some_and(|k| k.modifier_state().caps_lock);
+                self.forward(crate::session::wire::Request::CapsLock(caps));
+            }
         }
         if self.software_cursor && self.pointer_location.is_none() {
             self.pointer_location = Some((

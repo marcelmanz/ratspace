@@ -95,6 +95,13 @@ impl Pointer {
         })
     }
 
+    pub fn position(x: f64, y: f64) -> Self {
+        Self::Motion(Timed {
+            time: 0,
+            data: [x, y],
+        })
+    }
+
     pub fn button(time: u64, code: u32, pressed: bool) -> Self {
         Self::Button(Timed {
             time,
