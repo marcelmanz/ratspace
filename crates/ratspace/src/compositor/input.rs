@@ -228,18 +228,18 @@ pub(super) fn crossterm_key(sym: Keysym) -> Option<KeyCode> {
     Some(match raw {
         keysyms::KEY_BackSpace => KeyCode::Backspace,
         keysyms::KEY_Tab => KeyCode::Tab,
-        keysyms::KEY_Return => KeyCode::Enter,
+        keysyms::KEY_Return | keysyms::KEY_KP_Enter => KeyCode::Enter,
         keysyms::KEY_Escape => KeyCode::Esc,
-        keysyms::KEY_Home => KeyCode::Home,
-        keysyms::KEY_Left => KeyCode::Left,
-        keysyms::KEY_Up => KeyCode::Up,
-        keysyms::KEY_Right => KeyCode::Right,
-        keysyms::KEY_Down => KeyCode::Down,
-        keysyms::KEY_Page_Up => KeyCode::PageUp,
-        keysyms::KEY_Page_Down => KeyCode::PageDown,
-        keysyms::KEY_End => KeyCode::End,
-        keysyms::KEY_Insert => KeyCode::Insert,
-        keysyms::KEY_Delete => KeyCode::Delete,
+        keysyms::KEY_Home | keysyms::KEY_KP_Home => KeyCode::Home,
+        keysyms::KEY_Left | keysyms::KEY_KP_Left => KeyCode::Left,
+        keysyms::KEY_Up | keysyms::KEY_KP_Up => KeyCode::Up,
+        keysyms::KEY_Right | keysyms::KEY_KP_Right => KeyCode::Right,
+        keysyms::KEY_Down | keysyms::KEY_KP_Down => KeyCode::Down,
+        keysyms::KEY_Page_Up | keysyms::KEY_KP_Page_Up => KeyCode::PageUp,
+        keysyms::KEY_Page_Down | keysyms::KEY_KP_Page_Down => KeyCode::PageDown,
+        keysyms::KEY_End | keysyms::KEY_KP_End => KeyCode::End,
+        keysyms::KEY_Insert | keysyms::KEY_KP_Insert => KeyCode::Insert,
+        keysyms::KEY_Delete | keysyms::KEY_KP_Delete => KeyCode::Delete,
         keysyms::KEY_F1..=keysyms::KEY_F35 => KeyCode::F((raw - keysyms::KEY_F1 + 1) as u8),
         _ => KeyCode::Char(sym.key_char()?),
     })
@@ -382,6 +382,27 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn keypad_navigation_matches_the_main_keys() {
+        use smithay::input::keyboard::Keysym;
+        for (keypad, key) in [
+            (Keysym::KP_Enter, KeyCode::Enter),
+            (Keysym::KP_Home, KeyCode::Home),
+            (Keysym::KP_Left, KeyCode::Left),
+            (Keysym::KP_Up, KeyCode::Up),
+            (Keysym::KP_Right, KeyCode::Right),
+            (Keysym::KP_Down, KeyCode::Down),
+            (Keysym::KP_Page_Up, KeyCode::PageUp),
+            (Keysym::KP_Page_Down, KeyCode::PageDown),
+            (Keysym::KP_End, KeyCode::End),
+            (Keysym::KP_Insert, KeyCode::Insert),
+            (Keysym::KP_Delete, KeyCode::Delete),
+            (Keysym::KP_4, KeyCode::Char('4')),
+        ] {
+            assert_eq!(super::crossterm_key(keypad), Some(key));
+        }
     }
 
     #[test]
