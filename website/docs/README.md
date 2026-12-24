@@ -32,9 +32,8 @@ Run `ratspace` from your desktop or a Linux virtual console. It opens a window
 on Wayland or X11 and automatically uses direct output on a console.
 Use `ratspace --tty` to force direct output. Both console options require the `tty` feature.
 
-To keep your desktop running after you close the window, start a
-[named session](sessions.md) with `ratspace open work` and return with
-`ratspace attach work`.
+Start a [named session](sessions.md) with `ratspace open work`. Run the same
+command to reconnect after closing the window or restore your layout after a reboot.
 
 ## Try it out
 

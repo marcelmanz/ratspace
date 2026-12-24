@@ -47,7 +47,10 @@ Connect to the returned `socket` to manage sessions on the same machine.
 | `session.list` | None | Running named sessions |
 | `session.get` | None | Connected session or `null` for an unnamed desktop |
 | `session.create` | `name`, optional `size` | New session, or an error if the name is taken |
-| `session.open` | `name`, optional `size` | Existing session or a new one |
+| `session.open` | `name`, optional `size` | Running session, restored desktop or new session |
+| `session.save` | None | Flush the connected session to disk and return `{"saved":"work"}` |
+| `session.saved` | None | Array of names with checkpoints, including live sessions |
+| `session.forget` | `name` | Remove a stopped session's checkpoint and return `{"forgotten":"work"}` |
 | `session.switch` | `name` of a running session | `{"switching":"docs"}` once the destination accepts the connection and the handoff is requested |
 | `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
 | `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
@@ -55,13 +58,14 @@ Connect to the returned `socket` to manage sessions on the same machine.
 Session records contain `name`, `pid`, `socket`, `wayland_display`, `width`, `height`
 and `attached`. The size follows the viewer. Names are case-sensitive and use 1 to 32 ASCII letters, digits,
 dots, underscores or hyphens, starting with a letter or digit. Pass `size`
-as a string such as `"1280x720"`. It only applies at creation.
+as a string such as `"1280x720"`. It applies when starting or restoring a host.
 
 Send `session.switch` to the desktop you are viewing. If the destination
 is missing or already has a viewer, the current session stays attached.
 The API socket still addresses the original desktop after a switch.
 
-Each new session gets fresh sockets, even when reusing a name.
+To switch to a [saved desktop](sessions.md#restore-after-a-restart), call
+`session.open` first. Each new host gets fresh sockets, even when reusing a name.
 `session.stop` replies before shutdown. The CLI waits for cleanup.
 
 ## Workspace
@@ -103,7 +107,8 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `pane.run` | `argv`, absolute `cwd`, optional `label` | New pane ID and label |
+| `pane.run` | `argv`, absolute `cwd`, optional `label` and `resume` | New pane ID and label |
+| `pane.dismiss` | Pane `id` | Clear the stored command when declining a restart |
 | `pane.send` | `id`, either `key` or `text` with optional `submit` | Queue input |
 | `pane.capture` | `id` | Screen text and cursor when available |
 | `pane.wait` | `id` | Poll `done` and read `exit_code` on completion |
@@ -111,7 +116,9 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 `pane.run` passes arguments directly to the executable. Labels must be unique
 among running commands, at most 96 bytes and can't start with `pane-`.
-Ratspace retains the last 32 completed commands and up to 64 KiB of text each.
+Ratspace keeps up to 64 KiB of text for each of the last 32 completed commands in memory.
+Set `resume` to `true` in a named session to save the arguments in plain text and
+prompt before restarting the command. The default is `false`.
 
 A successful send means the input is queued. Components accept keys only.
 Capture reads text from terminals and components, never graphical pixels.

@@ -51,6 +51,9 @@ after it exits. Use the pane ID if you plan to reuse the label.
 - `capture` reads visible text. If a graphical app covers the terminal,
   `send` and `capture` still target the terminal underneath.
 
+In a named session, [use `run --resume`](sessions.md#resume-a-command) to
+save the command and ask before running it again after a restart.
+
 ## Native components
 
 Open [Explorer and Preview](components.md#explore-a-project) beside the same pane.
