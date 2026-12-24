@@ -21,6 +21,10 @@ pub(crate) struct Config {
     #[serde(default)]
     #[cfg_attr(not(feature = "tty"), allow(dead_code))]
     pub(crate) pointer: PointerConfig,
+    /// Display settings for TTY sessions.
+    #[serde(default)]
+    #[cfg_attr(not(feature = "tty"), allow(dead_code))]
+    pub(crate) output: OutputConfig,
     /// Environment variables passed to shell processes.
     #[serde(default)]
     pub(crate) env: HashMap<String, String>,
@@ -84,7 +88,7 @@ impl Default for BarConfig {
 pub(crate) struct PointerConfig {
     /// Cursor theme; defaults to XCURSOR_THEME or the system default.
     pub(crate) cursor_theme: Option<String>,
-    /// Cursor size in pixels; defaults to XCURSOR_SIZE or 32.
+    /// Cursor size in logical pixels; defaults to XCURSOR_SIZE or 32.
     pub(crate) cursor_size: Option<u32>,
     /// Libinput acceleration in the range -1.0 to 1.0.
     pub(crate) touchpad_acceleration: f64,
@@ -99,6 +103,21 @@ impl Default for PointerConfig {
             touchpad_acceleration: 0.3,
             mouse_acceleration: 0.0,
         }
+    }
+}
+
+/// Display settings for the TTY backend.
+#[derive(Debug, Deserialize)]
+#[serde(default)]
+#[cfg_attr(not(feature = "tty"), allow(dead_code))]
+pub(crate) struct OutputConfig {
+    /// Scale for apps, panels and the cursor in the range 1.0 to 4.0.
+    pub(crate) scale: f64,
+}
+
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self { scale: 1.0 }
     }
 }
 

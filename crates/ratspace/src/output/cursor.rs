@@ -25,7 +25,7 @@ pub(super) struct Cursors {
 }
 
 impl Cursors {
-    pub(super) fn new(config: &PointerConfig) -> Result<Self> {
+    pub(super) fn new(config: &PointerConfig, scale: f64) -> Result<Self> {
         let theme = config
             .cursor_theme
             .clone()
@@ -45,7 +45,7 @@ impl Cursors {
         }
         let mut cursors = Self {
             theme: CursorTheme::load(&theme),
-            size,
+            size: (f64::from(size) * scale).round() as u32,
             images: FxHashMap::default(),
             missing: FxHashSet::default(),
         };

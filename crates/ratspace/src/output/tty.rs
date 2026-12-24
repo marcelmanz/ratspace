@@ -95,8 +95,12 @@ impl TtyOutput {
         event_loop: &mut EventLoop<'static, State>,
         state: &mut State,
         pointer: &PointerConfig,
+        scale: f64,
     ) -> Result<(i32, i32)> {
-        let cursors = Cursors::new(pointer)?;
+        if !(1.0..=4.0).contains(&scale) {
+            return Err(anyhow!("output.scale must be between 1.0 and 4.0"));
+        }
+        let cursors = Cursors::new(pointer, scale)?;
         for (name, value) in [
             ("touchpad_acceleration", pointer.touchpad_acceleration),
             ("mouse_acceleration", pointer.mouse_acceleration),
@@ -151,7 +155,7 @@ impl TtyOutput {
         );
 
         state.enable_software_cursor();
-        let output = Self::create_output(state, &connector, drm_mode);
+        let output = Self::create_output(state, &connector, drm_mode, scale);
         let drm_output = output_manager
             .initialize_output::<_, OutputElement>(
                 crtc,
@@ -304,6 +308,7 @@ impl TtyOutput {
         state: &mut State,
         connector: &connector::Info,
         drm_mode: smithay::reexports::drm::control::Mode,
+        scale: f64,
     ) -> Output {
         let output_name = format!(
             "{OUTPUT_NAME}-{}-{}",
@@ -326,7 +331,7 @@ impl TtyOutput {
         output.change_current_state(
             Some(display_mode),
             Some(Transform::Normal),
-            Some(Scale::Integer(1)),
+            Some(Scale::Fractional(scale)),
             Some((0, 0).into()),
         );
         state.install_output(output.clone());

@@ -46,8 +46,9 @@ impl Compositor {
     #[cfg(feature = "tty")]
     pub(crate) fn new_tty(config: &Config) -> Result<Self> {
         let (mut event_loop, mut state) = Self::initialize(config)?;
-        let (width, height) = TtyOutput::init(&mut event_loop, &mut state, &config.pointer)?;
-        Self::finish(event_loop, state, width, height, 1.0, config)
+        let scale = config.output.scale;
+        let (width, height) = TtyOutput::init(&mut event_loop, &mut state, &config.pointer, scale)?;
+        Self::finish(event_loop, state, width, height, scale, config)
     }
 
     /// Creates the shared Wayland protocol state and compositor event loop.
