@@ -164,7 +164,6 @@ impl State {
                     }
                     OutputPoll::Empty => break,
                     OutputPoll::Closed => {
-                        self.schedule_save();
                         if component {
                             // Drop stale pointer grabs and restore focus just as for an explicit close.
                             self.finish_close_pane(pane_id)?;
@@ -208,7 +207,6 @@ impl State {
     }
 
     fn reap_shell(&mut self, closed_pane_id: crate::multiplexer::PaneId) -> Result<()> {
-        self.closing_panes.remove(&closed_pane_id);
         self.forget_pane(closed_pane_id)?;
         let previous_active = self.multiplexer.as_ref().map(Multiplexer::active_pane_id);
         self.begin_pane_animation();
