@@ -259,6 +259,10 @@ impl Multiplexer {
             .filter_map(|(index, pane)| Some((PaneId(index), pane.as_ref()?)))
     }
 
+    pub(crate) fn into_panes(self) -> impl Iterator<Item = Pane> {
+        self.panes.into_iter().flatten()
+    }
+
     pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut Pane> {
         self.panes.iter_mut().flatten()
     }

@@ -161,6 +161,15 @@ impl Compositor {
     fn run_loop(mut self) -> Result<()> {
         let result = self.dispatch();
 
+        // Deliver every hangup before waiting for any child. Serial PTY
+        // destructors otherwise add a separate grace period for each pane.
+        if self.state.host.headless
+            && let Some(mux) = self.state.multiplexer.take()
+        {
+            self.state
+                .pty_reapers
+                .extend(mux.into_panes().map(Pane::close));
+        }
         // The last pane can stop the event loop before its cleanup worker runs.
         for reaper in self.state.pty_reapers.drain(..) {
             let _ = reaper.join();
