@@ -52,6 +52,10 @@ impl Component {
         command
             .envs(&host.environment)
             .env_remove("RATSPACE_PREVIEW_FILE");
+        command.env_remove("WAYLAND_SOCKET");
+        if host.headless {
+            command.env_remove("DISPLAY");
+        }
         if let Some(file) = file {
             command.env("RATSPACE_PREVIEW_FILE", file);
         }

@@ -3,7 +3,7 @@ use super::{State, space::Target};
 use crate::{
     api::{
         Request, Response, RpcError,
-        server::{Server, Subscriber},
+        server::{self, Subscriber},
     },
     multiplexer::{LayoutMode, PaneId},
     terminal::status::Report,
@@ -32,7 +32,6 @@ pub(super) struct WorkspaceApi {
     costs: crate::api::cost::Ledger,
     timeline: timeline::Timeline,
     completed: std::collections::VecDeque<control::Completed>,
-    server: Option<Server>,
     apps: FxHashMap<WlSurface, App>,
     next_app_id: u64,
     subscribers: Vec<Subscriber>,
@@ -66,9 +65,10 @@ impl State {
     pub(in crate::compositor) fn start_api(
         &mut self,
         event_loop: &mut EventLoop<'static, State>,
+        path: &std::path::Path,
     ) -> Result<()> {
         let (sender, receiver) = channel::channel();
-        let server = Server::start(event_loop, sender)?;
+        server::start(event_loop, path, sender)?;
         if let Some(binary) = std::env::current_exe()?.to_str() {
             self.host
                 .environment
@@ -76,9 +76,7 @@ impl State {
         }
         self.host.environment.insert(
             "RATSPACE_SOCKET".into(),
-            server
-                .path()
-                .to_str()
+            path.to_str()
                 .context("API socket path is not UTF-8")?
                 .to_owned(),
         );
@@ -114,7 +112,6 @@ impl State {
                 }
             })
             .map_err(|error| anyhow::anyhow!("register API listener: {error:?}"))?;
-        self.api.server = Some(server);
         Ok(())
     }
 

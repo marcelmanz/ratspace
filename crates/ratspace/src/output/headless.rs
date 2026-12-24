@@ -1,0 +1,160 @@
+//! A virtual Wayland output. Keep client buffers in Smithay until a viewer needs pixels.
+use std::{cell::Cell, io::Write, os::unix::net::UnixStream, rc::Rc, str::FromStr, time::Duration};
+
+use anyhow::{Context, Result, anyhow};
+use signal_hook::{
+    consts::{SIGINT, SIGTERM},
+    low_level::pipe,
+};
+use smithay::{
+    reexports::calloop::{
+        EventLoop, Interest, Mode, PostAction,
+        generic::Generic,
+        timer::{TimeoutAction, Timer},
+    },
+    utils::Transform,
+};
+
+use crate::compositor::state::State;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct VirtualSize {
+    pub width: i32,
+    pub height: i32,
+}
+
+impl Default for VirtualSize {
+    fn default() -> Self {
+        Self {
+            width: 1920,
+            height: 1080,
+        }
+    }
+}
+
+impl FromStr for VirtualSize {
+    type Err = &'static str;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let invalid = "expected WIDTHxHEIGHT in pixels, for example 1920x1080";
+        let (w, h) = value.split_once(['x', 'X']).ok_or(invalid)?;
+        let width: i32 = w.parse().map_err(|_| invalid)?;
+        let height: i32 = h.parse().map_err(|_| invalid)?;
+        if !(320..=8192).contains(&width)
+            || !(200..=8192).contains(&height)
+            || width * height > 4096 * 2160
+        {
+            return Err(
+                "use at least 320x200, at most 8192 per side and at most 4096x2160 pixels total",
+            );
+        }
+        Ok(Self { width, height })
+    }
+}
+
+pub(crate) fn init(
+    event_loop: &EventLoop<'static, State>,
+    state: &mut State,
+    size: VirtualSize,
+) -> Result<()> {
+    let output = super::virtual_output(
+        state,
+        (size.width, size.height).into(),
+        1.0,
+        Transform::Normal,
+        "Headless",
+    );
+
+    // Coalesce surface commits. No vblank timer runs when clients are idle.
+    let pending = Rc::new(Cell::new(false));
+    let handle = event_loop.handle().downgrade();
+    state.set_redraw_requester(Rc::new(move || {
+        let Some(handle) = handle.upgrade() else {
+            return;
+        };
+        if pending.replace(true) {
+            return;
+        }
+        let output = output.clone();
+        let armed = pending.clone();
+        let frame = Timer::from_duration(Duration::from_nanos(1_000_000_000 / 60));
+        if let Err(error) = handle.insert_source(frame, move |_, _, state| {
+            armed.set(false);
+            state.send_frame_callbacks(&output);
+            TimeoutAction::Drop
+        }) {
+            pending.set(false);
+            eprintln!("ratspace: schedule virtual frame: {error:?}");
+        }
+    }));
+    stop_on_signal(event_loop)
+}
+
+// Let the normal shutdown path reap children and unlink both sockets. A signal pipe
+// leaves the signal mask of subsequently launched shells and apps untouched.
+fn stop_on_signal(event_loop: &EventLoop<'static, State>) -> Result<()> {
+    let (reader, writer) = UnixStream::pair().context("create shutdown signal pipe")?;
+    pipe::register(SIGINT, writer.try_clone()?)?;
+    pipe::register(SIGTERM, writer)?;
+    event_loop
+        .handle()
+        .insert_source(
+            Generic::new(reader, Interest::READ, Mode::Level),
+            |_, _, state| {
+                state.stop();
+                Ok(PostAction::Remove)
+            },
+        )
+        .map_err(|error| anyhow!("watch shutdown signals: {error:?}"))?;
+    Ok(())
+}
+
+pub(crate) fn ready(
+    runtime: &crate::runtime::RuntimeDir,
+    size: VirtualSize,
+    json: bool,
+) -> Result<()> {
+    let socket = runtime.api_socket();
+    let display = runtime.wayland_socket();
+    let mut out = std::io::stdout().lock();
+    if json {
+        let info = serde_json::json!({
+            "pid":std::process::id(), "socket":socket, "wayland_display":display,
+            "width":size.width, "height":size.height
+        });
+        writeln!(out, "{info}")?;
+    } else {
+        writeln!(out, "Ratspace headless ({}x{})", size.width, size.height)?;
+        writeln!(out, "RATSPACE_SOCKET={}", socket.display())?;
+        writeln!(out, "WAYLAND_DISPLAY={}", display.display())?;
+    }
+    out.flush().context("report headless workspace")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn size_allows_portrait_and_limits_the_pixel_budget() {
+        assert_eq!(
+            "1080x1920".parse(),
+            Ok(VirtualSize {
+                width: 1080,
+                height: 1920
+            })
+        );
+        assert_eq!("1920X1080".parse(), Ok(VirtualSize::default()));
+        for invalid in [
+            "",
+            "x",
+            "0x0",
+            "-400x600",
+            "10x200",
+            "800x600x1",
+            "8192x8192",
+            "999999999x999999999",
+        ] {
+            assert!(invalid.parse::<VirtualSize>().is_err(), "{invalid}");
+        }
+    }
+}

@@ -126,7 +126,8 @@ impl State {
             }
         }
         let target = Target::Terminal(id);
-        if self.space.visible
+        if !self.host.headless
+            && self.space.visible
             && self.space.transition.is_none()
             && self.space_terminal_visible(id)
             && let Some(item) = self.space.item(&target)

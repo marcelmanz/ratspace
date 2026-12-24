@@ -4,6 +4,7 @@ mod compositor;
 mod config;
 mod multiplexer;
 mod output;
+mod runtime;
 mod terminal;
 
 use clap::Parser;
@@ -13,13 +14,19 @@ use config::Config;
 fn main() -> anyhow::Result<()> {
     let cli = api::cli::Cli::parse();
     if cli.command.is_some() {
-        if cli.tty {
-            anyhow::bail!("--tty cannot be used with a command");
+        if cli.tty || cli.headless {
+            anyhow::bail!("output options cannot be used with a command");
         }
         return api::cli::run(cli);
     }
-    if cli.socket.is_some() || cli.json {
-        anyhow::bail!("--socket and --json require a command");
+    if cli.socket.is_some() {
+        anyhow::bail!("--socket requires a command");
+    }
+    if cli.headless {
+        return Compositor::run_headless(&Config::load()?, cli.size.unwrap_or_default(), cli.json);
+    }
+    if cli.json {
+        anyhow::bail!("--json requires a command or --headless");
     }
     println!("🐀🌌");
 

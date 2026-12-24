@@ -77,6 +77,9 @@ impl WorkspaceApi {
 
 fn workspace_changes(previous: &Value, current: &Value) -> Vec<Value> {
     let mut changes = Vec::new();
+    if previous["output"] != current["output"] {
+        changes.push(json!({"kind":"workspace","change":"updated","fields":["output"]}));
+    }
     if previous["mode"] != current["mode"] {
         changes.push(json!({"kind": "workspace", "change": "updated", "fields": ["mode"]}));
     }

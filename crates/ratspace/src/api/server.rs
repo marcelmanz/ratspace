@@ -7,16 +7,16 @@ use smithay::reexports::calloop::{
 };
 use smithay::reexports::rustix::event::{PollFd, PollFlags, Timespec, poll};
 use std::{
-    fs::{self, DirBuilder, Permissions},
+    fs::{self, Permissions},
     io::{BufWriter, Read, Write},
     os::unix::{
-        fs::{DirBuilderExt, PermissionsExt},
+        fs::PermissionsExt,
         net::{UnixListener, UnixStream},
     },
-    path::{Path, PathBuf},
+    path::Path,
     sync::{Arc, Weak, mpsc},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const MAX_CONNECTIONS: usize = 16;
@@ -33,77 +33,48 @@ pub(crate) struct Subscriber {
     pub alive: Weak<()>,
 }
 
-pub(crate) struct Server {
-    path: PathBuf,
-    directory: PathBuf,
-}
-
-impl Server {
-    pub fn start<D: 'static>(
-        event_loop: &EventLoop<'static, D>,
-        sender: channel::Sender<Message>,
-    ) -> Result<Self> {
-        let root = super::runtime_dir();
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
-        let directory = root.join(format!("ratspace-{}-{nonce:x}", std::process::id()));
-        DirBuilder::new()
-            .mode(0o700)
-            .create(&directory)
-            .context("create API socket directory")?;
-        let server = Self {
-            path: directory.join("api.sock"),
-            directory,
-        };
-        let listener = UnixListener::bind(&server.path).context("bind API socket")?;
-        fs::set_permissions(&server.path, Permissions::from_mode(0o600))
-            .context("protect API socket")?;
-        listener.set_nonblocking(true)?;
-        // Each worker holds one reference for the lifetime of its connection.
-        let clients = Arc::new(());
-        event_loop
-            .handle()
-            .insert_source(
-                Generic::new(listener, Interest::READ, Mode::Level),
-                move |_, listener, _| {
-                    match listener.accept() {
-                        Ok((stream, _)) if Arc::strong_count(&clients) <= MAX_CONNECTIONS => {
-                            let client = clients.clone();
-                            let sender = sender.clone();
-                            if let Err(error) = thread::Builder::new()
-                                .name("ratspace-api-client".into())
-                                .spawn(move || {
-                                    let _ = serve(stream, sender);
-                                    drop(client);
-                                })
-                            {
-                                eprintln!("ratspace: start API worker: {error}");
-                            }
+pub(crate) fn start<D: 'static>(
+    event_loop: &EventLoop<'static, D>,
+    path: &Path,
+    sender: channel::Sender<Message>,
+) -> Result<()> {
+    let listener = UnixListener::bind(path).context("bind API socket")?;
+    fs::set_permissions(path, Permissions::from_mode(0o600)).context("protect API socket")?;
+    listener.set_nonblocking(true)?;
+    // Each worker holds one reference for the lifetime of its connection.
+    let clients = Arc::new(());
+    event_loop
+        .handle()
+        .insert_source(
+            Generic::new(listener, Interest::READ, Mode::Level),
+            move |_, listener, _| {
+                match listener.accept() {
+                    Ok((stream, _)) if Arc::strong_count(&clients) <= MAX_CONNECTIONS => {
+                        let client = clients.clone();
+                        let sender = sender.clone();
+                        if let Err(error) = thread::Builder::new()
+                            .name("ratspace-api-client".into())
+                            .spawn(move || {
+                                let _ = serve(stream, sender);
+                                drop(client);
+                            })
+                        {
+                            eprintln!("ratspace: start API worker: {error}");
                         }
-                        Ok(_) => {}
-                        Err(error)
-                            if matches!(
-                                error.kind(),
-                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
-                            ) => {}
-                        Err(error) => eprintln!("ratspace: accept API connection: {error}"),
                     }
-                    Ok(PostAction::Continue)
-                },
-            )
-            .context("register API socket")?;
-        Ok(server)
-    }
-
-    pub fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_dir(&self.directory);
-    }
+                    Ok(_) => {}
+                    Err(error)
+                        if matches!(
+                            error.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                        ) => {}
+                    Err(error) => eprintln!("ratspace: accept API connection: {error}"),
+                }
+                Ok(PostAction::Continue)
+            },
+        )
+        .context("register API socket")?;
+    Ok(())
 }
 
 /// Limit the entire frame, even when a client trickles bytes into the socket.

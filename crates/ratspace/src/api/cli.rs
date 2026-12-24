@@ -23,10 +23,16 @@ pub(crate) struct Cli {
     /// Force direct TTY output even when a graphical display is set.
     #[arg(long)]
     pub tty: bool,
+    /// Run a local Wayland workspace without a host display or GPU.
+    #[arg(long, conflicts_with = "tty")]
+    pub headless: bool,
+    /// Set the virtual output size in pixels (default 1920x1080).
+    #[arg(long, requires = "headless", value_name = "WIDTHxHEIGHT")]
+    pub size: Option<crate::output::headless::VirtualSize>,
     /// Connect to a specific Ratspace API socket.
     #[arg(long, global = true, value_name = "PATH")]
     pub socket: Option<PathBuf>,
-    /// Print results as JSON.
+    /// Print command results or headless startup information as JSON.
     #[arg(long, global = true)]
     pub json: bool,
     #[command(subcommand)]
@@ -442,7 +448,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
 }
 
 fn discover_socket() -> Result<UnixStream> {
-    let root = super::runtime_dir();
+    let root = crate::runtime::root();
     let mut socket = None;
     for entry in std::fs::read_dir(&root).with_context(|| format!("read {}", root.display()))? {
         let Ok(entry) = entry else { continue };
@@ -467,4 +473,19 @@ fn discover_socket() -> Result<UnixStream> {
         }
     }
     socket.context("no running Ratspace found; set RATSPACE_SOCKET or use --socket")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn virtual_size_only_applies_to_headless_output() {
+        let options =
+            Cli::try_parse_from(["ratspace", "--headless", "--size", "1280x720", "--json"])
+                .unwrap();
+        assert!(options.headless && options.json);
+        assert_eq!(options.size.unwrap().width, 1280);
+        assert!(Cli::try_parse_from(["ratspace", "--size", "1280x720"]).is_err());
+        assert!(Cli::try_parse_from(["ratspace", "--tty", "--headless"]).is_err());
+    }
 }

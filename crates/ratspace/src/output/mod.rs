@@ -1,16 +1,55 @@
 #[cfg(feature = "tty")]
 mod cursor;
+pub(crate) mod headless;
 #[cfg(feature = "tty")]
 mod tty;
 mod winit;
 
 use std::{env, io, os::fd::AsFd};
 
-use smithay::reexports::rustix::fs;
+use crate::compositor::state::State;
+use smithay::{
+    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    reexports::rustix::fs,
+    utils::Transform,
+};
 
 #[cfg(feature = "tty")]
 pub(crate) use tty::TtyOutput;
 pub(crate) use winit::WinitOutput;
+
+/// Registers an output global and maps it at the origin.
+fn virtual_output(
+    state: &mut State,
+    size: smithay::utils::Size<i32, smithay::utils::Physical>,
+    scale_factor: f64,
+    transform: Transform,
+    model: &str,
+) -> Output {
+    let output = Output::new(
+        env!("CARGO_PKG_NAME").to_owned(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "Ratspace".into(),
+            model: model.into(),
+        },
+    );
+    output.create_global::<State>(state.display_handle());
+    let mode = Mode {
+        size,
+        refresh: 60_000,
+    };
+    output.change_current_state(
+        Some(mode),
+        Some(transform),
+        Some(Scale::Fractional(scale_factor)),
+        Some((0, 0).into()),
+    );
+    output.set_preferred(mode);
+    state.install_output(output.clone());
+    output
+}
 
 /// Prefer the host display when one is set, even if a console is inherited.
 pub(crate) fn detect_tty() -> bool {

@@ -280,6 +280,9 @@ impl State {
             self.space.transition = Some((Instant::now(), true));
             self.space_focus(None);
         }
+        if self.host.headless {
+            return self.animate_space();
+        }
         self.notice = Some((
             Instant::now(),
             if entering { "Space" } else { "Multiplexer" },
@@ -312,9 +315,12 @@ impl State {
         }
         if let Some(animation) = self.space.camera_animation.take() {
             let old_position = (self.space.x.floor(), self.space.y.floor());
-            let progress = (animation.start.elapsed().as_secs_f64()
-                / animation.duration.as_secs_f64())
-            .clamp(0.0, 1.0);
+            let progress = if self.host.headless {
+                1.0
+            } else {
+                (animation.start.elapsed().as_secs_f64() / animation.duration.as_secs_f64())
+                    .clamp(0.0, 1.0)
+            };
             let t = progress * progress * (3.0 - 2.0 * progress);
             let lerp = |a: f64, b: f64| a + (b - a) * t;
             let size = if progress >= 1.0 {
@@ -357,7 +363,8 @@ impl State {
             }
         }
         if let Some((start, exiting)) = self.space.transition {
-            let finished = start.elapsed() >= std::time::Duration::from_millis(260);
+            let finished =
+                self.host.headless || start.elapsed() >= std::time::Duration::from_millis(260);
             if finished {
                 self.space.transition = None;
                 if exiting {

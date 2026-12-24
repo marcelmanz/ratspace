@@ -22,7 +22,7 @@ use smithay::{
         winit::{self, WinitEvent, WinitGraphicsBackend},
     },
     input::pointer::{CursorIcon, CursorImageStatus, CursorImageSurfaceData},
-    output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
+    output::Output,
     reexports::{calloop::EventLoop, wayland_server::Resource},
     utils::{Rectangle, Transform},
     wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState},
@@ -36,9 +36,6 @@ smithay::backend::renderer::element::render_elements! {
     Window=RelocateRenderElement<crate::compositor::state::PaneWindowRenderElement<GlesRenderer>>,
     Layer=smithay::backend::renderer::element::surface::WaylandSurfaceRenderElement<GlesRenderer>,
 }
-
-const OUTPUT_NAME: &str = env!("CARGO_PKG_NAME");
-const OUTPUT_REFRESH: i32 = 60_000;
 
 /// Owns the initial size of Ratspace's nested Winit output.
 pub(crate) struct WinitOutput {
@@ -76,7 +73,8 @@ impl WinitOutput {
         } else {
             dmabuf_state.create_global::<State>(state.display_handle(), dmabuf_formats);
         }
-        let output = Self::create_output(state, size, scale_factor);
+        let output =
+            super::virtual_output(state, size, scale_factor, Transform::Flipped180, "Winit");
         let mut damage_tracker = OutputDamageTracker::from_output(&output);
         let render_output = output.clone();
         let backend = Rc::new(RefCell::new(backend));
@@ -158,37 +156,6 @@ impl WinitOutput {
     /// Returns the nested window's display scale factor.
     pub(crate) fn scale_factor(&self) -> f64 {
         self.scale_factor
-    }
-
-    /// Registers an output global and maps it at the origin.
-    fn create_output(
-        state: &mut State,
-        size: smithay::utils::Size<i32, smithay::utils::Physical>,
-        scale_factor: f64,
-    ) -> Output {
-        let output = Output::new(
-            OUTPUT_NAME.to_owned(),
-            PhysicalProperties {
-                size: (0, 0).into(),
-                subpixel: Subpixel::Unknown,
-                make: "Ratspace".into(),
-                model: "Winit".into(),
-            },
-        );
-        output.create_global::<State>(state.display_handle());
-        let mode = Mode {
-            size,
-            refresh: OUTPUT_REFRESH,
-        };
-        output.change_current_state(
-            Some(mode),
-            Some(Transform::Flipped180),
-            Some(Scale::Fractional(scale_factor)),
-            Some((0, 0).into()),
-        );
-        output.set_preferred(mode);
-        state.install_output(output.clone());
-        output
     }
 
     /// Dispatches a Winit event to input handling, resize handling, or rendering.

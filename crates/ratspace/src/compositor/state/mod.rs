@@ -16,7 +16,9 @@ use smithay::{
     output::Output,
     reexports::{
         calloop::{EventLoop, Interest, Mode, PostAction, generic::Generic},
-        wayland_server::{Display, DisplayHandle, protocol::wl_surface::WlSurface},
+        wayland_server::{
+            Display, DisplayHandle, ListeningSocket, protocol::wl_surface::WlSurface,
+        },
     },
     utils::{Logical, Size},
     wayland::{
@@ -27,7 +29,6 @@ use smithay::{
         selection::data_device::DataDeviceState,
         shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
         shm::ShmState,
-        socket::ListeningSocketSource,
         viewporter::ViewporterState,
     },
 };
@@ -275,7 +276,9 @@ impl State {
         event_loop: &mut EventLoop<'static, Self>,
         display: Display<Self>,
         config: &Config,
+        private_socket: Option<std::path::PathBuf>,
     ) -> Result<Self> {
+        let headless = private_socket.is_some();
         let bindings = &config.bindings;
         let terminal_bindings = compositor_input::terminal_bindings(bindings.terminal.as_ref())
             .context("load terminal key bindings")?;
@@ -296,7 +299,8 @@ impl State {
             "component shortcuts belong in multiplexer or space bindings"
         );
         let pane_style = PaneStyle::new(&config.compositor.style)?;
-        let status_provider = match status::Provider::spawn(&config.bar.command) {
+        let bar_command: &[String] = if headless { &[] } else { &config.bar.command };
+        let status_provider = match status::Provider::spawn(bar_command) {
             Ok(Some((provider, channel))) => {
                 event_loop
                     .handle()
@@ -372,20 +376,32 @@ impl State {
         .context("create Wayland keyboard")?;
         seat.add_pointer();
 
-        let listening_socket =
-            ListeningSocketSource::new_auto().context("create Wayland listening socket")?;
-        let socket_name = listening_socket.socket_name().to_os_string();
+        let listener = match &private_socket {
+            Some(path) => ListeningSocket::bind_absolute(path.clone()),
+            None => ListeningSocket::bind_auto("wayland", 1..33),
+        }
+        .context("create Wayland listening socket")?;
+        let socket_name = match private_socket {
+            Some(path) => path.into_os_string(),
+            None => listener
+                .socket_name()
+                .context("missing Wayland display name")?
+                .to_owned(),
+        };
         event_loop
             .handle()
-            .insert_source(listening_socket, |stream, _, state| {
-                if let Err(error) = state
-                    .display_handle
-                    .insert_client(stream, Arc::new(ClientState::default()))
-                {
-                    state.stop_with_error(anyhow!("accept Wayland client: {error}"));
-                }
-            })
-            .map_err(|error| anyhow!("register Wayland listener: {error:?}"))?;
+            .insert_source(
+                Generic::new(listener, Interest::READ, Mode::Level),
+                |_, listener, state| {
+                    while let Some(stream) = listener.accept()? {
+                        state
+                            .display_handle
+                            .insert_client(stream, Arc::new(ClientState::default()))?;
+                    }
+                    Ok(PostAction::Continue)
+                },
+            )
+            .context("register Wayland listener")?;
         event_loop
             .handle()
             .insert_source(
@@ -401,6 +417,7 @@ impl State {
 
         Ok(Self {
             host: PaneHost {
+                headless,
                 display: socket_name,
                 environment: config.env.clone(),
             },
@@ -659,6 +676,9 @@ impl State {
 
     /// Start the splash after the shell is ready, without delaying its startup.
     pub(in crate::compositor) fn start_splash(&mut self) -> Result<()> {
+        if self.host.headless {
+            return Ok(());
+        }
         self.terminal_renderer
             .as_mut()
             .context("terminal renderer not initialized")?
@@ -679,6 +699,12 @@ impl State {
     }
 
     fn idle(&self) -> bool {
+        if self.host.headless {
+            return self
+                .multiplexer
+                .as_ref()
+                .is_some_and(|mux| mux.active_pane().is_none());
+        }
         self.splash.as_ref().is_some_and(|s| s.idle)
     }
 

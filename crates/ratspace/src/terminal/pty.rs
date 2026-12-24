@@ -105,6 +105,10 @@ impl PtySession {
         for (name, value) in &host.environment {
             command.env(name, value);
         }
+        command.env_remove("WAYLAND_SOCKET");
+        if host.headless {
+            command.env_remove("DISPLAY");
+        }
         command.env(config::WAYLAND_DISPLAY, &host.display);
         command.env("RATSPACE_PANE", pane_id);
         let child = pair

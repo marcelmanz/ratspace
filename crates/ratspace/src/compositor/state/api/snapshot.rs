@@ -160,7 +160,9 @@ impl State {
         } else {
             "multiplexer"
         };
-        let mut snapshot = json!({"mode": mode});
+        let mut snapshot = json!({"mode": mode,"output":{
+            "width":self.output_size.0,"height":self.output_size.1,"headless":self.host.headless
+        }});
         snapshot["tabs"] = Value::Array(tabs);
         snapshot["panes"] = Value::Array(panes);
         snapshot["apps"] = Value::Array(apps.into_iter().map(|(_, value)| value).collect());

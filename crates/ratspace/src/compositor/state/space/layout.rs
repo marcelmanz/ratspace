@@ -303,6 +303,7 @@ impl State {
         let now = std::time::Instant::now();
         for item in &items {
             if let Target::Terminal(id) = item.target
+                && !self.host.headless
                 && !order.contains_key(&item.target)
             {
                 self.space.terminal_entrances.insert(id, now);

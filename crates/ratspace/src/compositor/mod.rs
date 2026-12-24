@@ -14,9 +14,10 @@ use smithay::reexports::calloop::{EventLoop, timer::Timer};
 use crate::{
     config::Config,
     multiplexer::{Multiplexer, Pane, PaneId},
+    runtime::RuntimeDir,
 };
 
-use crate::output::WinitOutput;
+use crate::output::{WinitOutput, headless};
 
 #[cfg(feature = "tty")]
 use crate::output::TtyOutput;
@@ -28,51 +29,70 @@ pub struct Compositor {
     // Drop the host keyboard and clipboard before winit disconnects its Wayland display.
     state: State,
     event_loop: EventLoop<'static, State>,
+    // Remove the socket directory after the event loop drops its listeners.
+    runtime: RuntimeDir,
 }
 
 impl Compositor {
     /// Creates the nested output and a Wayland socket for the shell.
     pub(crate) fn new(config: &Config) -> Result<Self> {
-        let (mut event_loop, mut state) = Self::initialize(config)?;
-        let output = WinitOutput::init(&mut event_loop, &mut state)?;
+        let mut compositor = Self::initialize(config, false)?;
+        let output = WinitOutput::init(&mut compositor.event_loop, &mut compositor.state)?;
         let (width, height) = output.size();
-        Self::finish(
-            event_loop,
-            state,
-            width,
-            height,
-            output.scale_factor(),
-            config,
-        )
+        compositor.finish(width, height, output.scale_factor(), config)
     }
 
     /// Creates a DRM output and Wayland socket for running directly on a TTY.
     #[cfg(feature = "tty")]
     pub(crate) fn new_tty(config: &Config) -> Result<Self> {
-        let (mut event_loop, mut state) = Self::initialize(config)?;
-        let (width, height) = TtyOutput::init(&mut event_loop, &mut state, &config.pointer)?;
-        Self::finish(event_loop, state, width, height, 1.0, config)
+        let mut compositor = Self::initialize(config, false)?;
+        let (width, height) = TtyOutput::init(
+            &mut compositor.event_loop,
+            &mut compositor.state,
+            &config.pointer,
+        )?;
+        compositor.finish(width, height, 1.0, config)
+    }
+
+    /// Start a foreground workspace with no physical display or parent compositor.
+    pub(crate) fn run_headless(
+        config: &Config,
+        size: headless::VirtualSize,
+        json: bool,
+    ) -> Result<()> {
+        let mut compositor = Self::initialize(config, true)?;
+        headless::init(&compositor.event_loop, &mut compositor.state, size)?;
+        let mut compositor = compositor.finish(size.width, size.height, 1.0, config)?;
+        compositor.start_workspace()?;
+        headless::ready(&compositor.runtime, size, json)?;
+        compositor.run_loop()
     }
 
     /// Creates the shared Wayland protocol state and compositor event loop.
-    fn initialize(config: &Config) -> Result<(EventLoop<'static, State>, State)> {
+    fn initialize(config: &Config, headless: bool) -> Result<Self> {
+        let runtime = RuntimeDir::create()?;
         let mut event_loop = EventLoop::try_new().context("create compositor event loop")?;
         let display =
             smithay::reexports::wayland_server::Display::new().context("create Wayland display")?;
-        let mut state = State::new(&mut event_loop, display, config)?;
-        state.start_api(&mut event_loop)?;
-        Ok((event_loop, state))
+        let private_socket = headless.then(|| runtime.wayland_socket());
+        let state = State::new(&mut event_loop, display, config, private_socket)?;
+        Ok(Self {
+            state,
+            event_loop,
+            runtime,
+        })
     }
 
     /// Initializes terminal rendering and the shared shell polling loop.
     fn finish(
-        event_loop: EventLoop<'static, State>,
-        mut state: State,
+        mut self,
         width: i32,
         height: i32,
         scale_factor: f64,
         config: &Config,
     ) -> Result<Self> {
+        let state = &mut self.state;
+        state.start_api(&mut self.event_loop, &self.runtime.api_socket())?;
         state.set_output_size(width, height, scale_factor)?;
         state.terminal_renderer = Some(TerminalRenderer::new(
             width,
@@ -84,7 +104,7 @@ impl Compositor {
         )?);
         state.request_redraw();
 
-        event_loop
+        self.event_loop
             .handle()
             .insert_source(
                 Timer::from_duration(Duration::from_millis(10)),
@@ -106,11 +126,16 @@ impl Compositor {
             )
             .map_err(|error| anyhow!("watch shell PTY: {error:?}"))?;
 
-        Ok(Self { event_loop, state })
+        Ok(self)
+    }
+
+    pub(crate) fn run(mut self) -> Result<()> {
+        self.start_workspace()?;
+        self.run_loop()
     }
 
     /// Start the first shell once the workspace endpoints and output are ready.
-    pub(crate) fn run(mut self) -> Result<()> {
+    fn start_workspace(&mut self) -> Result<()> {
         let (cols, rows) = self.state.terminal_size();
         let pane = Pane::new(cols, rows, &self.state.host, PaneId::first())?;
         self.state.multiplexer = Some(Multiplexer::new(pane));
@@ -118,6 +143,10 @@ impl Compositor {
         self.state.start_splash()?;
         self.state.request_redraw();
 
+        Ok(())
+    }
+
+    fn run_loop(mut self) -> Result<()> {
         let result = self
             .event_loop
             .run(None, &mut self.state, |_| {})
