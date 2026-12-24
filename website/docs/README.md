@@ -76,18 +76,6 @@ Hold <kbd>Leader</kbd> and press a key.
 
 When moving or resizing, use the arrow keys and press <kbd>Enter</kbd> to finish.
 
-### Display scale
-
-If apps look too small in a TTY session, set `scale` in `ratspace.toml`.
-
-```toml
-[output]
-scale = 2.0 # from 1.0 to 4.0
-```
-
-Terminal text keeps its size. Change `size` under `[font]` to adjust it.
-In a Wayland session, Ratspace uses the scale of its window instead.
-
 ### Status bar
 
 Hold <kbd>Leader</kbd>+<kbd>Shift</kbd> for the status bar or <kbd>Leader</kbd> for tab numbers.
