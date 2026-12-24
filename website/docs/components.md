@@ -8,8 +8,15 @@ Preview to read files as you browse a project.
 
 ## Open a component
 
-Focus a pane and press <kbd>Leader</kbd>+<kbd>C</kbd>. Choose a component with <kbd>Tab</kbd> and <kbd>Enter</kbd>,
-or click one. <kbd>Esc</kbd> closes the picker.
+Press <kbd>Leader</kbd>+<kbd>C</kbd> to open the picker for the focused pane. Use <kbd>j</kbd> and <kbd>k</kbd>
+to move down and up. Press <kbd>l</kbd> or <kbd>Enter</kbd> to open the selection, or click
+a result. The selected component replaces the picker. Press <kbd>h</kbd> or <kbd>Esc</kbd>
+to close the picker without opening a component.
+
+Press <kbd>/</kbd> to search by name or description. Use <kbd>Tab</kbd> to move through
+matches and <kbd>Enter</kbd> to open one. <kbd>Esc</kbd> clears the search and returns to
+navigation with the same component highlighted. Customize the shortcut under
+`[bindings.multiplexer]` with `action = "ToggleComponent", component = "picker"`.
 
 The component opens beside your program, which keeps running.
 
