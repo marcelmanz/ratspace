@@ -1,3 +1,5 @@
+use std::sync::OnceLock;
+
 use anyhow::{Context, Result, anyhow};
 use ratatui::{
     buffer::{Buffer, CellDiffOption, CellWidth},
@@ -19,7 +21,8 @@ use crate::{
 pub struct RatatuiSmithay {
     width: i32,
     height: i32,
-    pixels: MemoryRenderBuffer,
+    // A workspace can need font metrics long before it has a display.
+    pixels: OnceLock<MemoryRenderBuffer>,
     previous_cells: Buffer,
     edges: Edges,
     previous_edges: Edges,
@@ -43,19 +46,12 @@ impl RatatuiSmithay {
         let width = width.max(1);
         let height = height.max(1);
         let font = FontRenderer::new(font_size, font_family)?;
-        let area = pixels::cell_area(width, height, font.cell_width(), font.cell_height());
 
         Ok(Self {
             width,
             height,
-            pixels: MemoryRenderBuffer::new(
-                Fourcc::Abgr8888,
-                (width, height),
-                1,
-                Transform::Normal,
-                None,
-            ),
-            previous_cells: Buffer::empty(area),
+            pixels: OnceLock::new(),
+            previous_cells: Buffer::default(),
             edges: Edges::default(),
             previous_edges: Edges::default(),
             font,
@@ -88,14 +84,9 @@ impl RatatuiSmithay {
     pub fn resize(&mut self, width: i32, height: i32) {
         self.width = width.max(1);
         self.height = height.max(1);
-        self.pixels.render().resize((self.width, self.height));
-        let area = pixels::cell_area(
-            self.width,
-            self.height,
-            self.font.cell_width(),
-            self.font.cell_height(),
-        );
-        self.previous_cells = Buffer::empty(area);
+        if let Some(pixels) = self.pixels.get_mut() {
+            pixels.render().resize((self.width, self.height));
+        }
         self.edges.reset();
         self.previous_edges.reset();
         self.cursor = None;
@@ -105,13 +96,6 @@ impl RatatuiSmithay {
     /// Rebuilds font metrics and clears the pixel buffer for a full repaint.
     pub fn set_font_size(&mut self, font_size: f32) -> Result<()> {
         self.font.set_size(font_size)?;
-        let area = pixels::cell_area(
-            self.width,
-            self.height,
-            self.font.cell_width(),
-            self.font.cell_height(),
-        );
-        self.previous_cells = Buffer::empty(area);
         self.edges.reset();
         self.previous_edges.reset();
         self.cursor = None;
@@ -123,10 +107,10 @@ impl RatatuiSmithay {
     /// end cells join vertical box-drawing strokes in the following row.
     /// Pass the unclipped origin and width so offscreen corners stay offscreen.
     pub fn rounded_top_edge(&mut self, x: i32, y: i32, width: u16, color: [u8; 3]) {
-        let grid = self.previous_cells.area;
-        if width >= 3 && (0..i32::from(grid.height)).contains(&y) {
+        let (cols, rows) = self.cell_size();
+        if width >= 3 && (0..i32::from(rows)).contains(&y) {
             self.edges.set(
-                grid.width,
+                cols,
                 y as u16,
                 x,
                 x.saturating_add(i32::from(width) - 1),
@@ -158,6 +142,10 @@ impl RatatuiSmithay {
             ));
         }
 
+        if self.needs_full_redraw {
+            self.previous_cells
+                .resize(ratatui::layout::Rect::new(0, 0, cols, rows));
+        }
         let cursor = cursor.filter(|(x, y)| *x < cols && *y < rows);
         let previous_cursor = self.cursor;
         let cursor_changed = previous_cursor != cursor;
@@ -320,8 +308,8 @@ impl RatatuiSmithay {
             Vec::new()
         };
         let font = &self.font;
-        let pixels_buffer = &mut self.pixels;
-        pixels_buffer
+        self.pixels()
+            .clone()
             .render()
             .draw(|buffer| {
                 for paint in &paint_cells {
@@ -399,12 +387,20 @@ impl RatatuiSmithay {
 
     /// Returns the Smithay buffer containing the latest terminal image.
     pub fn pixels(&self) -> &MemoryRenderBuffer {
-        &self.pixels
+        self.pixels.get_or_init(|| {
+            MemoryRenderBuffer::new(
+                Fourcc::Abgr8888,
+                (self.width, self.height),
+                1,
+                Transform::Normal,
+                None,
+            )
+        })
     }
 
     /// Copies the current image for a short-lived workspace transition.
     pub fn snapshot(&self) -> MemoryRenderBuffer {
-        let mut pixels = self.pixels.clone();
+        let mut pixels = self.pixels().clone();
         let mut snapshot = None;
         let _ = pixels.render().draw(|bytes| {
             snapshot = Some(MemoryRenderBuffer::from_slice(
@@ -448,5 +444,33 @@ impl std::fmt::Debug for RatatuiSmithay {
             .field("font_family", &self.font.font_family())
             .field("font_size", &self.font.font_size())
             .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::layout::Rect;
+
+    #[test]
+    fn layout_is_lazy_and_first_frame_uses_the_latest_size() {
+        let mut renderer =
+            RatatuiSmithay::new(1920, 1080, 16.0, "monospace", [255; 3], [0; 3]).unwrap();
+        renderer.resize(640, 480);
+        renderer.set_font_size(20.0).unwrap();
+        let (cols, rows) = renderer.cell_size();
+        let cells = Buffer::empty(Rect::new(0, 0, cols, rows));
+        renderer.rounded_top_edge(0, 0, cols, [255; 3]);
+        assert!(renderer.pixels.get().is_none());
+        assert!(renderer.previous_cells.content.is_empty());
+        renderer.draw(&cells, &[], None).unwrap();
+        assert!(renderer.pixels.get().is_some());
+        assert_eq!(renderer.previous_cells.area, cells.area);
+        assert!(renderer.previous_edges.ends_in_corner(0));
+        renderer.resize(320, 200);
+        let (cols, rows) = renderer.cell_size();
+        let cells = Buffer::empty(Rect::new(0, 0, cols, rows));
+        renderer.draw(&cells, &[], None).unwrap();
+        assert_eq!(renderer.previous_cells.area, cells.area);
     }
 }

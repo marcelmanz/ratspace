@@ -510,8 +510,7 @@ impl TerminalRenderer {
     ) -> Result<()> {
         use super::state::space::Target;
         self.pane_fonts.begin();
-        let area = Self::area(&self.renderer);
-        self.cells.reset();
+        let area = self.clear_cells();
         let [r, g, b] = self.ui.space_background;
         for y in 0..area.height {
             for x in 0..area.width {
@@ -706,7 +705,6 @@ impl TerminalRenderer {
             palette.background_rgb(),
         )
         .context("initialize bar font")?;
-        let cells = RatatuiBuffer::empty(Self::area(&renderer));
 
         Ok(Self {
             renderer,
@@ -724,7 +722,7 @@ impl TerminalRenderer {
             status_hits: Vec::new(),
             status_widths: Vec::new(),
             status_colors: bar.status_colors,
-            cells,
+            cells: RatatuiBuffer::default(),
             palette,
             ui,
             bar: bar_palette,
@@ -769,7 +767,6 @@ impl TerminalRenderer {
 
         self.renderer.set_font_size(size)?;
         self.font_size = size;
-        self.cells = RatatuiBuffer::empty(Self::area(&self.renderer));
         Ok(true)
     }
 
@@ -789,7 +786,6 @@ impl TerminalRenderer {
     /// Resizes the Smithay pixel buffer and resets the retained cell state.
     pub(super) fn resize(&mut self, width: i32, height: i32) {
         self.renderer.resize(width, height);
-        self.cells = RatatuiBuffer::empty(Self::area(&self.renderer));
     }
 
     /// Combines pane screens into one output buffer and repaints changed cells.
@@ -804,8 +800,7 @@ impl TerminalRenderer {
     ) -> Result<()> {
         self.renderer
             .set_bottom_margin_color(self.palette.background_rgb());
-        let area = Self::area(&self.renderer);
-        self.cells = RatatuiBuffer::empty(area);
+        let area = self.clear_cells();
         self.pane_fonts.begin();
         for floating in [false, true] {
             if floating {
@@ -1086,6 +1081,14 @@ impl TerminalRenderer {
     /// Returns the memory buffer used by the compositor output.
     pub(super) fn pixels(&self) -> &MemoryRenderBuffer {
         self.renderer.pixels()
+    }
+
+    /// Keep layout-only workspaces allocation-free until their first draw.
+    fn clear_cells(&mut self) -> Rect {
+        let area = Self::area(&self.renderer);
+        self.cells.resize(area);
+        self.cells.reset();
+        area
     }
 
     /// Returns the terminal cell area matching the renderer's current size.

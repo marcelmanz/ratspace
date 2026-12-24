@@ -74,7 +74,9 @@ impl State {
         match request.method.as_str() {
             "component.snapshot" => {
                 let snapshot = self.api_snapshot(Some(&pane.sources))?;
-                if let Some(renderer) = &mut self.terminal_renderer {
+                if !self.host.headless
+                    && let Some(renderer) = &mut self.terminal_renderer
+                {
                     renderer.transfers.snapshot(&pane.sources, id, &snapshot);
                 }
                 Ok(snapshot)
@@ -89,7 +91,9 @@ impl State {
                         "cwd": cwd.as_deref().and_then(std::path::Path::to_str),
                         "data": p.output,
                     });
-                    if let Some(renderer) = &mut self.terminal_renderer {
+                    if !self.host.headless
+                        && let Some(renderer) = &mut self.terminal_renderer
+                    {
                         renderer.transfers.inputs(source, id, &input);
                     }
                     Some(input)
