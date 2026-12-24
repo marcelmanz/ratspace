@@ -169,3 +169,76 @@ fn invalid_checkpoints_are_never_overwritten() {
     home.run(&["session", "forget", "work"]);
     home.run(&["open", "work"]);
 }
+
+#[test]
+fn command_restarts_require_confirmation_and_preserve_argument_boundaries() {
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    let file = home.0.path().join("runs");
+    let line = "first arg; $(touch unexpected)";
+    home.run(&[
+        "run",
+        "--resume",
+        "--label",
+        "demo",
+        "--",
+        "sh",
+        "-c",
+        "echo \"$1\" >> runs; sleep 40",
+        "demo",
+        line,
+    ]);
+    until(|| file.exists());
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    until(|| home.captured("demo").contains("[y/N]"));
+    assert_eq!(fs::read_to_string(&file).unwrap(), format!("{line}\n"));
+    home.send("demo", "yes");
+    until(|| fs::read_to_string(&file).unwrap().lines().count() == 2);
+    assert!(!home.0.path().join("unexpected").exists());
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    until(|| home.captured("demo").contains("[y/N]"));
+    home.send("demo", "n");
+    until(|| home.run(&["pane", "inspect", "demo"])["command"].is_null());
+    home.send("demo", "echo $((7*9))");
+    until(|| home.captured("demo").contains("63"));
+    home.run(&["session", "stop", "work"]);
+    assert!(
+        !fs::read_to_string(home.checkpoint())
+            .unwrap()
+            .contains("unexpected")
+    );
+    assert_eq!(fs::read_to_string(file).unwrap().lines().count(), 2);
+}
+
+#[test]
+fn recognizes_active_agents_without_storing_their_original_arguments() {
+    let home = Home::new();
+    let id = "019414d1-cd86-733d-a8fe-a1e387a05bd0";
+    let log_dir = home.0.path().join(".codex/sessions");
+    fs::create_dir_all(&log_dir).unwrap();
+    let log = log_dir.join(format!("rollout-2026-03-16-{id}.jsonl"));
+    fs::write(&log, "private conversation").unwrap();
+    std::os::unix::fs::symlink("/bin/sleep", home.0.path().join("codex")).unwrap();
+    home.run(&["open", "work"]);
+    home.send(
+        "pane-1",
+        &format!("exec 3<{}; exec ./codex 60", log.display()),
+    );
+    let pid = home.run(&["pane", "inspect", "pane-1"])["pid"]
+        .as_u64()
+        .unwrap();
+    until(|| fs::read_to_string(format!("/proc/{pid}/comm")).is_ok_and(|s| s.trim() == "codex"));
+    home.run(&["session", "stop", "work"]);
+    let data = fs::read_to_string(home.checkpoint()).unwrap();
+    assert!(!data.contains("private conversation"));
+    assert!(!data.contains("exec ./codex"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&data).unwrap()["layout"]["panes"][0]["resume"],
+        json!(["codex", "resume", id])
+    );
+    home.run(&["open", "work"]);
+    until(|| home.captured("pane-1").contains("[y/N]"));
+    assert!(home.captured("pane-1").contains(id));
+}

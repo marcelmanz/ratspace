@@ -52,6 +52,10 @@ pub(crate) struct CommandSpec {
     pub argv: Vec<String>,
     pub cwd: std::path::PathBuf,
     pub label: Option<String>,
+    #[serde(default)]
+    pub resume: bool,
+    #[serde(skip)]
+    pub confirm: bool,
 }
 
 impl PtySession {
@@ -92,7 +96,16 @@ impl PtySession {
         let (cancel_read, cancel_write) =
             UnixStream::pair().context("create PTY cancellation signal")?;
         let writer = pair.master.take_writer().context("open PTY writer")?;
-        let mut command = if let Some(spec) = spec.filter(|s| !s.argv.is_empty()) {
+        let mut command = if let Some(spec) = spec.filter(|s| s.confirm) {
+            let mut command = CommandBuilder::new(env::current_exe()?);
+            anyhow::ensure!(
+                !Self::is_current_executable(Path::new(&command.get_shell())),
+                "the default shell points to Ratspace"
+            );
+            command.args(["resume-pane", "--"]);
+            command.args(&spec.argv);
+            command
+        } else if let Some(spec) = spec.filter(|s| !s.argv.is_empty()) {
             let mut command = CommandBuilder::new(&spec.argv[0]);
             command.args(&spec.argv[1..]);
             command

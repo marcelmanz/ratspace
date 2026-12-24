@@ -26,6 +26,8 @@ struct SavedPane {
     font_scale: f32,
     label: Option<String>,
     component: Option<SavedComponent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resume: Option<Vec<String>>,
     // Resolve process metadata on the writer thread, away from input and rendering.
     #[serde(skip)]
     pid: Option<u32>,
@@ -81,6 +83,7 @@ impl Multiplexer {
                 cwd: None,
                 label: pane.label.clone(),
                 font_scale: pane.font_scale,
+                resume: pane.resume.clone(),
                 pid: pane.process_id(),
                 foreground: pane.foreground_pid(),
                 component,
@@ -118,6 +121,12 @@ impl Multiplexer {
 impl Layout {
     pub(crate) fn resolve(&mut self) {
         for pane in &mut self.panes {
+            if pane.component.is_none()
+                && let Some(pid) = pane.foreground.or(pane.pid)
+                && let Some(args) = crate::agent::resume(pid)
+            {
+                pane.resume = Some(args);
+            }
             pane.cwd = pane.foreground.into_iter().chain(pane.pid).find_map(|pid| {
                 fs::read_link(format!("/proc/{pid}/cwd"))
                     .ok()
@@ -178,6 +187,15 @@ impl Layout {
                 pane.id.0 < 65536 && (0.01..=16.).contains(&pane.font_scale),
                 "invalid pane"
             );
+            if let Some(args) = &pane.resume {
+                ensure!(
+                    pane.component.is_none()
+                        && args.first().is_some_and(|s| !s.is_empty())
+                        && args.iter().all(|arg| !arg.contains('\0'))
+                        && args.iter().map(|arg| arg.len() + 1).sum::<usize>() <= 65536,
+                    "invalid saved command"
+                );
+            }
             if let Some(c) = &pane.component {
                 ensure!(
                     Builtin::recognizes(&c.name)
@@ -204,9 +222,10 @@ impl Layout {
         panes.resize_with(last + 1, || None);
         for saved in self.panes {
             let id = saved.id;
-            let cwd = saved
-                .cwd
-                .filter(|p| p.is_absolute() && p.is_dir())
+            let cwd = saved.cwd.filter(|p| p.is_absolute() && p.is_dir());
+            // Never rerun a command from a fallback directory.
+            let resume = saved.resume.filter(|_| cwd.is_some());
+            let cwd = cwd
                 .or_else(|| dirs::home_dir().filter(|p| p.is_dir()))
                 .unwrap_or_else(|| PathBuf::from("/"));
             let mut pane = if let Some(c) = saved.component {
@@ -220,7 +239,9 @@ impl Layout {
                 pane
             } else {
                 let spec = CommandSpec {
-                    argv: vec![],
+                    confirm: resume.is_some(),
+                    resume: resume.is_some(),
+                    argv: resume.unwrap_or_default(),
                     cwd,
                     label: saved.label,
                 };

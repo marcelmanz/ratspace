@@ -243,6 +243,7 @@ impl State {
                 {"method":"tab.list", "description":"List tabs"},
                 {"method":"tab.get", "description":"Inspect a tab"},
                 {"method":"tab.focus", "description":"Focus a tab"},
+                {"method":"pane.dismiss","description":"Discard the restart command in a restored pane"},
                 {"method":"pane.run","description":"Launch argv in a new terminal tab"},
                 {"method":"pane.capture","description":"Read the visible terminal screen"},
                 {"method":"pane.send","description":"Type text or press a named key in a pane"},
@@ -328,8 +329,8 @@ impl State {
                 self.request_redraw();
                 Ok(json!({"focused": true}))
             }
-            "pane.run" | "pane.capture" | "pane.send" | "pane.wait" | "pane.close"
-            | "workspace.mode" => self.control(request),
+            "pane.run" | "pane.dismiss" | "pane.capture" | "pane.send" | "pane.wait"
+            | "pane.close" | "workspace.mode" => self.control(request),
             "component.connect"
             | "component.disconnect"
             | "component.inputs"

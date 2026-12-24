@@ -35,6 +35,8 @@ impl Home {
             .env("XDG_CONFIG_HOME", home)
             .env("XDG_CONFIG_DIRS", home)
             .env("SHELL", "/bin/sh")
+            .env_remove("CODEX_HOME")
+            .env_remove("CLAUDE_CONFIG_DIR")
             .env_remove("RATSPACE_SOCKET")
             .env_remove("RATSPACE_PANE")
             .env_remove("WAYLAND_DISPLAY")

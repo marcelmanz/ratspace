@@ -2,6 +2,7 @@
 mod launch;
 pub(crate) mod picker;
 mod registry;
+pub(crate) mod resume;
 pub(crate) mod store;
 pub(crate) mod wire;
 

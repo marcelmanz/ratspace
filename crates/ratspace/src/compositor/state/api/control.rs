@@ -123,6 +123,9 @@ impl State {
         if req.method == "pane.run" {
             let spec: CommandSpec = serde_json::from_value(req.params.clone())
                 .map_err(|_| RpcError::invalid("expected argv, absolute cwd and optional label"))?;
+            if spec.resume && self.checkpoints.is_none() {
+                return Err(RpcError::invalid("use --resume in a named session"));
+            }
             if !spec.cwd.is_absolute()
                 || spec.argv.first().is_none_or(|s| s.is_empty())
                 || spec.argv.iter().any(|a| a.contains('\0'))
@@ -171,6 +174,19 @@ impl State {
             "pane.capture" => Ok(
                 json!({"id":id.external(),"text":capture(pane),"cursor":pane.terminal().map(|t|t.screen().cursor_position())}),
             ),
+            "pane.dismiss" => {
+                let pane = self
+                    .multiplexer
+                    .as_mut()
+                    .and_then(|m| m.pane_mut(id))
+                    .ok_or_else(|| RpcError::not_found("pane"))?;
+                if pane.resume.take().is_none() {
+                    return Err(RpcError::invalid("pane has no saved command"));
+                }
+                pane.command = None;
+                self.schedule_save();
+                Ok(json!({"dismissed":id.external()}))
+            }
             "pane.wait" if pane.command.is_some() => Ok(json!({"id":id.external(),"done":false})),
             "pane.wait" => Err(RpcError::invalid(
                 "wait requires a command started with run",

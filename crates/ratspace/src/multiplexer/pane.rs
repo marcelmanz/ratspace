@@ -18,6 +18,7 @@ pub(crate) struct Pane {
     pub font_scale: f32,
     pub label: Option<String>,
     pub command: Option<String>,
+    pub resume: Option<Vec<String>>,
     pub sources: Vec<PaneId>,
     pub output: serde_json::Value,
     title: String,
@@ -66,6 +67,7 @@ impl Pane {
             label: spec.and_then(|s| s.label.clone()),
             sources: vec![],
             output: serde_json::Value::Null,
+            resume: spec.filter(|s| s.resume).map(|s| s.argv.clone()),
             command: spec.and_then(|s| s.argv.first().cloned()),
             content: Content::Shell {
                 terminal: Box::new(Terminal::new(cols, rows)?),
@@ -89,6 +91,7 @@ impl Pane {
             title: title::component(launch.name),
             label: None,
             command: None,
+            resume: None,
             sources: source.into_iter().collect(),
             output: serde_json::Value::Null,
             content: Content::Component(Box::new(component)),

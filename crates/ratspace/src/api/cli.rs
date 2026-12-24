@@ -56,6 +56,11 @@ pub(crate) enum Command {
     #[command(hide = true)]
     Builtin { name: crate::components::Builtin },
     #[command(hide = true)]
+    ResumePane {
+        #[arg(last = true, required = true)]
+        argv: Vec<String>,
+    },
+    #[command(hide = true)]
     Host {
         name: crate::session::Name,
         size: Option<crate::output::headless::VirtualSize>,
@@ -82,6 +87,9 @@ pub(crate) enum Command {
     },
     /// Run a command in a new terminal tab. Pass argv after --.
     Run {
+        /// Save this command's arguments and ask before rerunning it after a restart.
+        #[arg(long)]
+        resume: bool,
         #[arg(long)]
         label: Option<String>,
         #[arg(long)]
@@ -240,6 +248,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     let mut params = json!({});
     let mut wait_timeout = None;
     let (method, target) = match command {
+        Command::ResumePane { argv } => return crate::session::resume::confirm(argv),
         Command::Host { name, size, create } => return crate::session::host(name, size, create),
         Command::Open(start) => {
             if explicit_target {
@@ -278,12 +287,17 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
             return session::run(command, json_output);
         }
         Command::Builtin { name } => return name.run(),
-        Command::Run { argv, label, cwd } => {
+        Command::Run {
+            argv,
+            label,
+            cwd,
+            resume,
+        } => {
             let cwd = cwd
                 .unwrap_or(std::env::current_dir()?)
                 .canonicalize()
                 .context("resolve command directory")?;
-            params = json!({"argv":argv,"label":label,"cwd":cwd});
+            params = json!({"argv":argv,"label":label,"cwd":cwd,"resume":resume});
             ("pane.run".into(), None)
         }
         Command::Capture { pane } => ("pane.capture".into(), Some(pane)),
