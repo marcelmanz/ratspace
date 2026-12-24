@@ -11,6 +11,8 @@ use std::io::{self, ErrorKind, Read, Write};
 
 pub const VERSION: &str = "2";
 pub const TICK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
+/// Largest grid accepted by a component during a resize.
+pub const MAX_CELLS: u32 = 262_144;
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -20,7 +22,7 @@ pub enum Request {
 }
 
 pub(super) fn area(width: u16, height: u16) -> io::Result<Rect> {
-    if width == 0 || height == 0 || u32::from(width) * u32::from(height) > 262_144 {
+    if width == 0 || height == 0 || u32::from(width) * u32::from(height) > MAX_CELLS {
         return Err(ErrorKind::InvalidData.into());
     }
     Ok(Rect::new(0, 0, width, height))

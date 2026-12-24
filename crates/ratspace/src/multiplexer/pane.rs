@@ -329,7 +329,17 @@ impl Pane {
 
 pub(super) fn grid_size(width: u16, height: u16, scale: f32) -> (u16, u16) {
     let cells = |n| (f32::from(n) / scale).round().max(1.0) as u16;
-    (cells(width), cells(height))
+    let (cols, rows) = (cells(width), cells(height));
+    // A very large Space pane or a small local font can exceed the component
+    // protocol's grid budget. Bound allocation before starting or resizing a pane.
+    let count = u32::from(cols) * u32::from(rows);
+    let limit = ratspace_component::protocol::MAX_CELLS;
+    if count <= limit {
+        return (cols, rows);
+    }
+    let factor = (f64::from(limit) / f64::from(count)).sqrt();
+    let fit = |n| (f64::from(n) * factor).floor().max(1.) as u16;
+    (fit(cols), fit(rows))
 }
 
 #[cfg(test)]
@@ -342,5 +352,8 @@ mod tests {
         assert_eq!(grid_size(80, 24, 1.25), (64, 19));
         assert_eq!(grid_size(80, 24, 0.5), (160, 48));
         assert_eq!(grid_size(1, 0, 3.0), (1, 1));
+        assert_eq!(grid_size(1024, 1024, 0.01), (512, 512));
+        let (cols, rows) = grid_size(u16::MAX, 200, 0.125);
+        assert!(u32::from(cols) * u32::from(rows) <= ratspace_component::protocol::MAX_CELLS);
     }
 }
