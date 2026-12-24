@@ -160,13 +160,42 @@ pub(crate) fn forget(name: Name) -> Result<()> {
     fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))
 }
 
-fn write(path: &Path, mut desktop: Desktop, previous: &mut Vec<u8>) -> Result<()> {
+struct Previous {
+    bytes: Vec<u8>,
+    file: fs::Metadata,
+}
+
+impl Previous {
+    fn unchanged(&self, path: &Path, bytes: &[u8]) -> bool {
+        // The live host remains authoritative if the checkpoint was deleted,
+        // truncated, replaced or made public between flushes.
+        self.bytes == bytes
+            && fs::symlink_metadata(path).is_ok_and(|now| {
+                let stamp = |m: &fs::Metadata| {
+                    (
+                        m.dev(),
+                        m.ino(),
+                        m.len(),
+                        m.mode(),
+                        m.ctime(),
+                        m.ctime_nsec(),
+                    )
+                };
+                stamp(&now) == stamp(&self.file)
+            })
+    }
+}
+
+fn write(path: &Path, mut desktop: Desktop, previous: &mut Option<Previous>) -> Result<()> {
     if let Some(layout) = &mut desktop.layout {
         layout.resolve();
     }
     let bytes = serde_json::to_vec(&desktop)?;
     ensure!(bytes.len() as u64 <= LIMIT, "checkpoint too large");
-    if *previous == bytes && path.exists() {
+    if previous
+        .as_ref()
+        .is_some_and(|last| last.unchanged(path, &bytes))
+    {
         return Ok(());
     }
     // Never replace a good checkpoint with one our reader cannot decode (e.g.
@@ -176,9 +205,9 @@ fn write(path: &Path, mut desktop: Desktop, previous: &mut Vec<u8>) -> Result<()
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(&bytes)?;
     temp.as_file().sync_all()?;
-    temp.persist(path)?;
+    let file = temp.persist(path)?.metadata()?;
     File::open(dir)?.sync_all()?;
-    *previous = bytes;
+    *previous = Some(Previous { bytes, file });
     Ok(())
 }
 
@@ -211,7 +240,7 @@ impl Writer {
         std::thread::Builder::new()
             .name("session-save".into())
             .spawn(move || {
-                let mut previous = Vec::new();
+                let mut previous = None;
                 for job in rx {
                     let result = write(&path, job.desktop, &mut previous);
                     if let Some(reply) = job.reply {

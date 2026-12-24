@@ -394,3 +394,15 @@ fn explicit_resume_reuses_the_launch_directory_after_the_command_changes_directo
     home.send("build", "y");
     until(|| fs::read_to_string(&runs).unwrap().lines().count() == 2);
 }
+
+#[test]
+fn save_repairs_a_checkpoint_changed_outside_the_host() {
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    home.run(&["session", "save", "work"]);
+    let path = home.checkpoint();
+    let bytes = fs::read(&path).unwrap();
+    fs::write(&path, b"{}").unwrap();
+    home.run(&["session", "save", "work"]);
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+}
