@@ -5,6 +5,7 @@ mod config;
 mod multiplexer;
 mod output;
 mod runtime;
+mod session;
 mod terminal;
 
 use clap::Parser;
@@ -23,7 +24,17 @@ fn main() -> anyhow::Result<()> {
         anyhow::bail!("--socket requires a command");
     }
     if cli.headless {
-        return Compositor::run_headless(&Config::load()?, cli.size.unwrap_or_default(), cli.json);
+        return Compositor::run_headless(
+            &Config::load()?,
+            cli.size.unwrap_or_default(),
+            cli.session,
+            cli.json,
+        );
+    }
+    if cli.session.is_some() {
+        anyhow::bail!(
+            "use ratspace open NAME to start a session, or --session NAME with a command"
+        );
     }
     if cli.json {
         anyhow::bail!("--json requires a command or --headless");

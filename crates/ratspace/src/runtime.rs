@@ -7,7 +7,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-pub(crate) struct RuntimeDir(PathBuf);
+pub(crate) enum RuntimeDir {
+    Temporary(PathBuf),
+    Named(crate::session::Lease),
+}
 
 impl RuntimeDir {
     pub fn create() -> Result<Self> {
@@ -17,23 +20,31 @@ impl RuntimeDir {
             .mode(0o700)
             .create(&directory)
             .context("create workspace directory")?;
-        Ok(Self(directory))
+        Ok(Self::Temporary(directory))
     }
 
     pub fn api_socket(&self) -> PathBuf {
-        self.0.join("api.sock")
+        match self {
+            Self::Temporary(path) => path.join("api.sock"),
+            Self::Named(lease) => lease.info.socket.clone(),
+        }
     }
 
     pub fn wayland_socket(&self) -> PathBuf {
-        self.0.join("wayland")
+        match self {
+            Self::Temporary(path) => path.join("wayland"),
+            Self::Named(lease) => lease.info.wayland_display.clone(),
+        }
     }
 }
 
 impl Drop for RuntimeDir {
     fn drop(&mut self) {
         // Wayland owns and removes its own socket and lockfile.
-        let _ = fs::remove_file(self.api_socket());
-        let _ = fs::remove_dir(&self.0);
+        if let Self::Temporary(path) = self {
+            let _ = fs::remove_file(path.join("api.sock"));
+            let _ = fs::remove_dir(path);
+        }
     }
 }
 

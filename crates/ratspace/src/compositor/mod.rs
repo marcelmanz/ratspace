@@ -36,7 +36,7 @@ pub struct Compositor {
 impl Compositor {
     /// Creates the nested output and a Wayland socket for the shell.
     pub(crate) fn new(config: &Config) -> Result<Self> {
-        let mut compositor = Self::initialize(config, false)?;
+        let mut compositor = Self::initialize(config, false, RuntimeDir::create()?)?;
         let output = WinitOutput::init(&mut compositor.event_loop, &mut compositor.state)?;
         let (width, height) = output.size();
         compositor.finish(width, height, output.scale_factor(), config)
@@ -45,7 +45,7 @@ impl Compositor {
     /// Creates a DRM output and Wayland socket for running directly on a TTY.
     #[cfg(feature = "tty")]
     pub(crate) fn new_tty(config: &Config) -> Result<Self> {
-        let mut compositor = Self::initialize(config, false)?;
+        let mut compositor = Self::initialize(config, false, RuntimeDir::create()?)?;
         let (width, height) = TtyOutput::init(
             &mut compositor.event_loop,
             &mut compositor.state,
@@ -58,19 +58,26 @@ impl Compositor {
     pub(crate) fn run_headless(
         config: &Config,
         size: headless::VirtualSize,
+        name: Option<crate::session::Name>,
         json: bool,
     ) -> Result<()> {
-        let mut compositor = Self::initialize(config, true)?;
+        let runtime = match name {
+            Some(name) => RuntimeDir::Named(crate::session::Lease::acquire(name, size)?),
+            None => RuntimeDir::create()?,
+        };
+        let mut compositor = Self::initialize(config, true, runtime)?;
         headless::init(&compositor.event_loop, &mut compositor.state, size)?;
         let mut compositor = compositor.finish(size.width, size.height, 1.0, config)?;
         compositor.start_workspace()?;
+        if let RuntimeDir::Named(lease) = &compositor.runtime {
+            lease.publish()?;
+        }
         headless::ready(&compositor.runtime, size, json)?;
         compositor.run_loop()
     }
 
     /// Creates the shared Wayland protocol state and compositor event loop.
-    fn initialize(config: &Config, headless: bool) -> Result<Self> {
-        let runtime = RuntimeDir::create()?;
+    fn initialize(config: &Config, headless: bool, runtime: RuntimeDir) -> Result<Self> {
         let mut event_loop = EventLoop::try_new().context("create compositor event loop")?;
         let display =
             smithay::reexports::wayland_server::Display::new().context("create Wayland display")?;
@@ -92,7 +99,7 @@ impl Compositor {
         config: &Config,
     ) -> Result<Self> {
         let state = &mut self.state;
-        state.start_api(&mut self.event_loop, &self.runtime.api_socket())?;
+        state.start_api(&mut self.event_loop, &self.runtime)?;
         state.set_output_size(width, height, scale_factor)?;
         state.terminal_renderer = Some(TerminalRenderer::new(
             width,

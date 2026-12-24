@@ -139,10 +139,13 @@ pub(crate) fn ready(
     let display = runtime.wayland_socket();
     let mut out = std::io::stdout().lock();
     if json {
-        let info = serde_json::json!({
-            "pid":std::process::id(), "socket":socket, "wayland_display":display,
-            "width":size.width, "height":size.height
-        });
+        let info = match runtime {
+            crate::runtime::RuntimeDir::Named(lease) => serde_json::to_value(&lease.info)?,
+            crate::runtime::RuntimeDir::Temporary(_) => serde_json::json!({
+                "pid":std::process::id(), "socket":socket, "wayland_display":display,
+                "width":size.width, "height":size.height
+            }),
+        };
         writeln!(out, "{info}")?;
     } else {
         writeln!(out, "Ratspace headless ({}x{})", size.width, size.height)?;

@@ -1,5 +1,7 @@
 //! Human and script friendly client for the local workspace API.
 mod component;
+mod session;
+use session::SessionCommand;
 
 use component::ComponentCommand;
 use ratspace_component::workspace::request;
@@ -29,6 +31,15 @@ pub(crate) struct Cli {
     /// Set the virtual output size in pixels (default 1920x1080).
     #[arg(long, requires = "headless", value_name = "WIDTHxHEIGHT")]
     pub size: Option<crate::output::headless::VirtualSize>,
+    /// Target a named session, or name a foreground --headless workspace.
+    #[arg(
+        long,
+        short = 's',
+        global = true,
+        value_name = "NAME",
+        conflicts_with = "socket"
+    )]
+    pub session: Option<crate::session::Name>,
     /// Connect to a specific Ratspace API socket.
     #[arg(long, global = true, value_name = "PATH")]
     pub socket: Option<PathBuf>,
@@ -43,6 +54,11 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     #[command(hide = true)]
     Builtin { name: crate::components::Builtin },
+    /// Manage local persistent desktops.
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
     /// Run a command in a new terminal tab. Pass argv after --.
     Run {
         #[arg(long)]
@@ -180,21 +196,30 @@ impl EntityCommand {
 pub(crate) fn run(cli: Cli) -> Result<()> {
     let Cli {
         socket,
+        session,
         json: json_output,
         command,
         ..
     } = cli;
+    let command = command.context("API command is required")?;
+    let session_target = session.is_some();
     let inherited_socket = std::env::var_os("RATSPACE_SOCKET").map(PathBuf::from);
     // Pane IDs are local to the instance that spawned the shell. Discovery
     // can connect to a different instance with the same pane number.
-    let pane_context = if socket.is_none() && inherited_socket.is_some() {
+    let pane_context = if !session_target && socket.is_none() && inherited_socket.is_some() {
         std::env::var("RATSPACE_PANE").ok()
     } else {
         None
     };
     let mut params = json!({});
     let mut wait_timeout = None;
-    let (method, target) = match command.context("API command is required")? {
+    let (method, target) = match command {
+        Command::Session { command } => {
+            if session_target || socket.is_some() {
+                bail!("pass the session name directly to the session command");
+            }
+            return session::run(command, json_output);
+        }
         Command::Builtin { name } => return name.run(),
         Command::Run { argv, label, cwd } => {
             let cwd = cwd
@@ -311,10 +336,17 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         Command::Ping => ("ping".into(), None),
         Command::Events => ("events.subscribe".into(), None),
     };
-    let stream = match socket.or(inherited_socket) {
-        Some(path) => UnixStream::connect(&path)
-            .with_context(|| format!("connect to Ratspace at {}", path.display()))?,
-        None => discover_socket()?,
+    let stream = match session {
+        Some(name) => {
+            let info = session::existing(&name)?;
+            UnixStream::connect(&info.socket)
+                .with_context(|| format!("connect to session '{name}'"))?
+        }
+        None => match socket.or(inherited_socket) {
+            Some(path) => UnixStream::connect(&path)
+                .with_context(|| format!("connect to Ratspace at {}", path.display()))?,
+            None => discover_socket()?,
+        },
     };
     if let Some(id) = target {
         params["id"] = Value::String(id);
@@ -449,7 +481,10 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
 
 fn discover_socket() -> Result<UnixStream> {
     let root = crate::runtime::root();
-    let mut socket = None;
+    let mut paths = crate::session::list()?
+        .into_iter()
+        .map(|s| s.socket)
+        .collect::<Vec<_>>();
     for entry in std::fs::read_dir(&root).with_context(|| format!("read {}", root.display()))? {
         let Ok(entry) = entry else { continue };
         if !entry.file_name().to_string_lossy().starts_with("ratspace-") {
@@ -464,10 +499,13 @@ fn discover_socket() -> Result<UnixStream> {
         {
             continue;
         }
-        let path = entry.path().join("api.sock");
+        paths.push(entry.path().join("api.sock"));
+    }
+    let mut socket = None;
+    for path in paths {
         if let Ok(stream) = UnixStream::connect(&path) {
             if socket.is_some() {
-                bail!("multiple Ratspace instances found; set RATSPACE_SOCKET or use --socket");
+                bail!("multiple Ratspace instances found; use --session NAME or --socket PATH");
             }
             socket = Some(stream);
         }

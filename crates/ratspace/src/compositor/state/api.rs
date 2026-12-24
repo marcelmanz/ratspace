@@ -29,6 +29,7 @@ struct App {
 
 #[derive(Default)]
 pub(super) struct WorkspaceApi {
+    session: Option<crate::session::Info>,
     costs: crate::api::cost::Ledger,
     timeline: timeline::Timeline,
     completed: std::collections::VecDeque<control::Completed>,
@@ -65,10 +66,14 @@ impl State {
     pub(in crate::compositor) fn start_api(
         &mut self,
         event_loop: &mut EventLoop<'static, State>,
-        path: &std::path::Path,
+        runtime: &crate::runtime::RuntimeDir,
     ) -> Result<()> {
+        let path = runtime.api_socket();
         let (sender, receiver) = channel::channel();
-        server::start(event_loop, path, sender)?;
+        server::start(event_loop, &path, sender)?;
+        if let crate::runtime::RuntimeDir::Named(lease) = runtime {
+            self.api.session = Some(lease.info.clone());
+        }
         if let Some(binary) = std::env::current_exe()?.to_str() {
             self.host
                 .environment
@@ -143,10 +148,12 @@ impl State {
             ));
         }
         match request.method.as_str() {
+            "session.get" => Ok(json!(self.api.session)),
             "ping" => Ok(json!({"version": 1})),
             "api.list" => Ok(json!([
                 {"method":"ping", "description":"Check the API version"},
                 {"method":"api.list", "description":"List API methods"},
+                {"method":"session.get", "description":"Inspect this named session, if any"},
                 {"method":"workspace.snapshot", "description":"Read the workspace"},
                 {"method":"tab.list", "description":"List tabs"},
                 {"method":"tab.get", "description":"Inspect a tab"},
