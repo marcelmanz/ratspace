@@ -32,7 +32,7 @@ Run `ratspace` from your desktop or a Linux virtual console. It opens a window
 on Wayland or X11 and automatically uses direct output on a console.
 Use `ratspace --tty` to force direct output. Both console options require the `tty` feature.
 
-On a server, [`ratspace open work`](api.md#named-sessions) starts a named
+On a server, [`ratspace open work`](sessions.md) starts a named
 desktop in the background. Control it from another shell on the same machine.
 
 ## Try it out

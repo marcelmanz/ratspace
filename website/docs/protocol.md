@@ -39,7 +39,7 @@ Ratspace doesn't accept batches or client notifications.
 
 ## Named sessions
 
-Start the first session with [`ratspace open work --json`](api.md#named-sessions).
+Start the first session with [`ratspace open work --json`](sessions.md).
 Connect to the returned `socket` to manage sessions on the same machine.
 
 | Method | Parameters | Result |
