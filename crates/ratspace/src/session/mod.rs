@@ -1,5 +1,6 @@
 //! A live desktop belongs to one local compositor, independent of its callers.
 mod launch;
+pub(crate) mod picker;
 mod registry;
 pub(crate) mod wire;
 
@@ -51,7 +52,7 @@ impl TryFrom<String> for Name {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Info {
     pub name: Name,
     pub pid: u32,

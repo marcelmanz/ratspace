@@ -33,7 +33,7 @@ memchr = "2"
 memmap2 = "0.9"
 portable-pty = "0.9.0"
 raw-window-handle = "0.6"
-ratatui.workspace = true
+ratatui = { workspace = true, features = ["crossterm"] }
 ratatui-smithay.workspace = true
 ratspace-component = { version = "0.2.0", path = "../ratspace-component" }
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }

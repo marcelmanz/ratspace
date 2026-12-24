@@ -7,7 +7,7 @@ use ratspace_component::workspace::{REQUEST_TIMEOUT, request};
 
 use crate::{
     output::headless::VirtualSize,
-    session::{self, Info, Name},
+    session::{self, Info, Name, picker::Mode},
 };
 
 #[derive(Args)]
@@ -57,7 +57,7 @@ pub(super) fn open(options: Open, json: bool) -> Result<()> {
         Some(name) => name,
         None => {
             ensure!(!json && !options.headless, "specify a session name");
-            let Some(name) = super::picker::pick(true)? else {
+            let Some(name) = super::picker::pick(Mode::Open)? else {
                 return Ok(());
             };
             name
@@ -75,7 +75,7 @@ pub(super) fn attach(name: Option<Name>, tty: bool) -> Result<()> {
     let name = match name {
         Some(name) => name,
         None => {
-            let Some(name) = super::picker::pick(false)? else {
+            let Some(name) = super::picker::pick(Mode::Attach)? else {
                 return Ok(());
             };
             name
