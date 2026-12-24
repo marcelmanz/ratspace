@@ -19,16 +19,49 @@ pub(crate) enum Mode {
 
 pub(crate) enum Action {
     Open(Name),
+    Restore(Name),
     Create(Name),
     Cancel,
     Redraw,
     Ignore,
 }
 
+#[derive(PartialEq, Eq)]
+pub(crate) struct Entry {
+    name: Name,
+    attached: bool,
+    // Only a live host has a current output size.
+    size: Option<(i32, i32)>,
+}
+
+pub(crate) fn entries(live: Vec<Info>, saved: Vec<Name>) -> Vec<Entry> {
+    let mut rows: Vec<_> = live
+        .into_iter()
+        .map(|s| Entry {
+            name: s.name,
+            attached: s.attached,
+            size: Some((s.width, s.height)),
+        })
+        .collect();
+    // Prefer live hosts and keep the same session selected as its state changes.
+    let mut stopped = Vec::new();
+    for name in saved {
+        if !rows.iter().any(|row| row.name == name) {
+            stopped.push(Entry {
+                name,
+                attached: false,
+                size: None,
+            });
+        }
+    }
+    rows.extend(stopped);
+    rows
+}
+
 pub(crate) struct Picker {
     mode: Mode,
     current: Option<Name>,
-    sessions: Vec<Info>,
+    sessions: Vec<Entry>,
     selected: usize,
     offset: usize,
     rows: Rect,
@@ -46,7 +79,7 @@ impl Picker {
     pub fn new(
         mode: Mode,
         current: Option<Name>,
-        sessions: Vec<Info>,
+        sessions: Vec<Entry>,
         theme: &ThemeConfig,
     ) -> anyhow::Result<Self> {
         let ui = UiPalette::new(theme)?;
@@ -84,7 +117,7 @@ impl Picker {
         }
     }
 
-    pub fn refresh(&mut self, sessions: Vec<Info>) -> bool {
+    pub fn refresh(&mut self, sessions: Vec<Entry>) -> bool {
         if self.sessions == sessions {
             return false;
         }
@@ -128,6 +161,9 @@ impl Picker {
             if session.attached {
                 self.error = Some(format!("In use. Run ratspace detach {}", session.name));
                 return Action::Redraw;
+            }
+            if session.size.is_none() {
+                return Action::Restore(session.name.clone());
             }
             return Action::Open(session.name.clone());
         }
@@ -214,19 +250,24 @@ mod tests {
     use super::*;
     use ratatui::buffer::Buffer;
 
-    fn info(name: &str, attached: bool) -> Info {
-        Info {
+    fn info(name: &str, attached: bool) -> Entry {
+        Entry {
             name: name.parse().unwrap(),
-            width: 1920,
-            height: 1080,
-            pid: 1,
-            socket: Default::default(),
-            wayland_display: Default::default(),
             attached,
+            size: Some((1920, 1080)),
         }
     }
 
-    fn picker(mode: Mode, sessions: Vec<Info>) -> Picker {
+    #[test]
+    fn stopped_sessions_are_distinct_from_live_desktops() {
+        let saved = entries(vec![], vec!["work".parse().unwrap()]);
+        let mut p = picker(Mode::Switch, saved);
+        assert!(matches!(p.choose(), Action::Restore(name) if name.as_str()=="work"));
+        p.refresh(vec![info("work", false)]);
+        assert!(matches!(p.choose(), Action::Open(name) if name.as_str()=="work"));
+    }
+
+    fn picker(mode: Mode, sessions: Vec<Entry>) -> Picker {
         let config: crate::Config =
             toml::from_str(include_str!("../../../config/ratspace.toml")).unwrap();
         Picker::new(mode, None, sessions, &config.theme).unwrap()

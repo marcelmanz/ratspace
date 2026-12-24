@@ -94,6 +94,7 @@ impl Picker {
             let action = match self.sessions.get(self.selected) {
                 Some(s) if self.current.as_ref() == Some(&s.name) => "Back",
                 Some(s) if s.attached => "Details",
+                Some(s) if s.size.is_none() => "Restore",
                 Some(_) if self.mode == Mode::Switch => "Switch",
                 Some(_) => "Resume",
                 None => "Create",
@@ -139,12 +140,14 @@ impl Picker {
                 "Current"
             } else if s.attached {
                 "Attached"
+            } else if s.size.is_none() {
+                "Saved"
             } else {
                 "Detached"
             };
             let dot = if label == "Current" {
                 self.accent
-            } else if s.attached {
+            } else if s.attached || s.size.is_none() {
                 self.ui.muted
             } else {
                 self.available
@@ -158,14 +161,11 @@ impl Picker {
                 end -= 9;
                 buf.set_string(end + 1, row.y, label, text.fg(dot));
             }
-            if row.width >= 45 {
+            if row.width >= 45
+                && let Some((w, h)) = s.size
+            {
                 end -= 15;
-                buf.set_string(
-                    end,
-                    row.y,
-                    format!("{:>4} × {:<4}", s.width, s.height),
-                    muted,
-                );
+                buf.set_string(end, row.y, format!("{w:>4} × {h:<4}"), muted);
             }
             if selected && inset > 0 {
                 buf.set_string(row.x, row.y, " ▸", accent);

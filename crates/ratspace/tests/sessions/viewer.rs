@@ -317,3 +317,43 @@ fn restored_viewer_keeps_moved_floating_pane_and_layout() {
     );
     assert_eq!(after["panes"][1]["floating"], true);
 }
+
+#[test]
+fn switcher_restores_a_stopped_desktop_in_the_same_viewer() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    home.run(&["open", "other"]);
+    home.run(&[
+        "-s",
+        "other",
+        "component",
+        "run",
+        "activity",
+        "--pane",
+        "pane-1",
+    ]);
+    home.run(&["session", "stop", "other"]);
+    let viewer = Viewer::attach(&info);
+    let picker = home.run(&["-s", "work", "component", "run", "sessions"]);
+    let frame = home.run(&[
+        "-s",
+        "work",
+        "component",
+        "inspect",
+        picker["id"].as_str().unwrap(),
+    ]);
+    let text = frame["text"].as_str().unwrap();
+    assert!(
+        text.contains("Saved") && text.matches("work").count() == 1,
+        "{text}"
+    );
+    viewer.key(36, true);
+    viewer.key(36, false);
+    let (msg, socket) = viewer.receive();
+    assert_eq!(msg, "Switch");
+    assert!(socket.is_some());
+    assert_eq!(
+        home.run(&["-s", "other", "pane", "list"])[1]["component"],
+        "activity"
+    );
+}

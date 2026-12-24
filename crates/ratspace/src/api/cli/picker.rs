@@ -3,7 +3,7 @@ use crate::{
     Config,
     session::{
         self, Name,
-        picker::{Action, Mode, Picker},
+        picker::{Action, Entry, Mode, Picker, entries},
     },
 };
 use anyhow::{Result, ensure};
@@ -24,17 +24,26 @@ impl Drop for Restore {
     }
 }
 
+fn sessions(mode: Mode) -> Result<Vec<Entry>> {
+    let saved = if mode == Mode::Attach {
+        vec![]
+    } else {
+        session::store::saved()?
+    };
+    Ok(entries(session::list()?, saved))
+}
+
 pub(super) fn pick(mode: Mode) -> Result<Option<Name>> {
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "specify a session name outside an interactive terminal"
     );
-    let sessions = session::list()?;
+    let initial = sessions(mode)?;
     ensure!(
-        mode == Mode::Open || !sessions.is_empty(),
+        mode == Mode::Open || !initial.is_empty(),
         "no running sessions, start one with ratspace open NAME"
     );
-    let mut picker = Picker::new(mode, None, sessions, &Config::load()?.theme)?;
+    let mut picker = Picker::new(mode, None, initial, &Config::load()?.theme)?;
     let _restore = Restore;
     let mut terminal = ratatui::try_init()?;
     execute!(io::stdout(), EnableMouseCapture)?;
@@ -52,7 +61,9 @@ pub(super) fn pick(mode: Mode) -> Result<Option<Name>> {
         let deadline = next_star.map_or(next_list, |time| time.min(next_list));
         if event::poll(deadline.saturating_duration_since(Instant::now()))? {
             match picker.event(event::read()?) {
-                Action::Open(name) | Action::Create(name) => return Ok(Some(name)),
+                Action::Open(name) | Action::Create(name) | Action::Restore(name) => {
+                    return Ok(Some(name));
+                }
                 Action::Cancel => return Ok(None),
                 Action::Redraw => redraw = true,
                 Action::Ignore => {}
@@ -60,7 +71,7 @@ pub(super) fn pick(mode: Mode) -> Result<Option<Name>> {
         }
         let now = Instant::now();
         if now >= next_list {
-            redraw |= picker.refresh(session::list()?);
+            redraw |= picker.refresh(sessions(mode)?);
             next_list = now + refresh;
         }
         if next_star.is_some_and(|time| time <= now) {

@@ -3,17 +3,19 @@ use crate::{
     Config,
     session::{
         Info, Name,
-        picker::{Action, Mode, Picker},
+        picker::{Action, Entry, Mode, Picker, entries},
     },
 };
 use ratspace_component::prelude::*;
 use serde_json::json;
 
-fn sessions() -> anyhow::Result<Vec<Info>> {
-    Ok(serde_json::from_value(workspace::call(
-        "session.list",
-        &json!({}),
-    )?)?)
+fn sessions() -> anyhow::Result<Vec<Entry>> {
+    let names = workspace::call("session.saved", &json!({}))?;
+    let live = workspace::call("session.list", &json!({}))?;
+    Ok(entries(
+        serde_json::from_value(live)?,
+        serde_json::from_value(names)?,
+    ))
 }
 
 pub(super) fn run() -> anyhow::Result<()> {
@@ -29,10 +31,10 @@ pub(super) fn run() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn switch(name: Name, create: bool) -> std::io::Result<()> {
+fn switch(name: Name, start: Option<&str>) -> std::io::Result<()> {
     let params = json!({"name": name});
-    if create {
-        workspace::call("session.create", &params)?;
+    if let Some(method) = start {
+        workspace::call(method, &params)?;
     }
     workspace::call("session.switch", &params)?;
     Ok(())
@@ -45,8 +47,9 @@ impl Component for Picker {
 
     fn event(&mut self, event: Event) -> bool {
         let result = match Picker::event(self, event) {
-            Action::Open(name) => switch(name, false),
-            Action::Create(name) => switch(name, true),
+            Action::Open(name) => switch(name, None),
+            Action::Create(name) => switch(name, Some("session.create")),
+            Action::Restore(name) => switch(name, Some("session.open")),
             Action::Cancel => std::process::exit(0),
             Action::Redraw => return true,
             Action::Ignore => return false,
