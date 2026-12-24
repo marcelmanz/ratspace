@@ -6,7 +6,7 @@ Ratspace is both a terminal multiplexer and a Wayland desktop for Linux.
 
 | Tool | What runs in a pane? | Can I reattach? |
 | --- | --- | --- |
-| Ratspace | A terminal, a Wayland app or a [Ratatui component](components.md) | Planned |
+| Ratspace | A terminal, a Wayland app or a [Ratatui component](components.md) | Reuse [named sessions](api.md#named-sessions) from the CLI. Graphical attachment is planned. |
 | [Rex](https://www.superlogical.com/rex/docs/what-is-rex) | A terminal block on a Rex server | Yes, even over SSH or Tailscale. |
 | [Zellij](https://zellij.dev/documentation/cli-actions.html#detach) | A terminal or a [Wasm plugin](https://zellij.dev/documentation/plugins.html) | Yes, from a terminal or [browser](https://zellij.dev/documentation/web-client.html). |
 | [tmux](https://github.com/tmux/tmux/wiki/Getting-Started#attaching-and-detaching) | A terminal | Yes, with `tmux attach` on the host. |
