@@ -622,6 +622,15 @@ impl TerminalRenderer {
         self.renderer.cell_pixel_size()
     }
 
+    /// Detached hosts only need layout metrics and the live terminal grids.
+    pub(super) fn release_frames(&mut self) {
+        self.renderer.release_frame();
+        self.cells = RatatuiBuffer::default();
+        self.pane_fonts = Default::default();
+        self.tab_renderer.release_frame();
+        self.tab_cache = None;
+    }
+
     /// Resizes the Smithay pixel buffer and resets the retained cell state.
     pub(super) fn resize(&mut self, width: i32, height: i32) {
         self.renderer.resize(width, height);

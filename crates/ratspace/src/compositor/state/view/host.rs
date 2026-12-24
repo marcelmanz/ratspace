@@ -263,6 +263,9 @@ impl State {
         self.status_blocks.clear();
         self.status_ready_at = None;
         self.dismiss_splash();
+        if let Some(renderer) = &mut self.terminal_renderer {
+            renderer.release_frames();
+        }
         // The next viewer may have a different keyboard and pointer. A modal
         // grab left behind would also block control through the workspace API.
         self.pane_mode = None;

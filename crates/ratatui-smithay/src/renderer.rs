@@ -385,6 +385,17 @@ impl RatatuiSmithay {
         Ok(())
     }
 
+    /// Release the last frame and cell history while keeping the font and layout.
+    /// The next draw repaints the entire output, even with no damaged rows.
+    pub fn release_frame(&mut self) {
+        self.pixels.take();
+        self.previous_cells = Buffer::default();
+        self.edges.reset();
+        self.previous_edges.reset();
+        self.cursor = None;
+        self.needs_full_redraw = true;
+    }
+
     /// Returns the Smithay buffer containing the latest terminal image.
     pub fn pixels(&self) -> &MemoryRenderBuffer {
         self.pixels.get_or_init(|| {
@@ -467,6 +478,13 @@ mod tests {
         assert!(renderer.pixels.get().is_some());
         assert_eq!(renderer.previous_cells.area, cells.area);
         assert!(renderer.previous_edges.ends_in_corner(0));
+        renderer.release_frame();
+        assert!(renderer.pixels.get().is_none());
+        assert!(renderer.previous_cells.content.is_empty());
+        assert_eq!(renderer.cell_size(), (cols, rows));
+        renderer.draw(&cells, &[], None).unwrap();
+        assert!(renderer.pixels.get().is_some());
+        assert!(!renderer.previous_edges.ends_in_corner(0));
         renderer.resize(320, 200);
         let (cols, rows) = renderer.cell_size();
         let cells = Buffer::empty(Rect::new(0, 0, cols, rows));
