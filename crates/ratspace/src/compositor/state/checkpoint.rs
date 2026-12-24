@@ -1,6 +1,6 @@
 //! Bridge between the compositor's live workspace and the durable session format.
 use super::State;
-use crate::session::store::{self, Desktop};
+use crate::session::store::{self, Desktop, Save};
 use anyhow::{Context, Result};
 use std::time::Instant;
 
@@ -23,7 +23,7 @@ impl State {
     pub(in crate::compositor) fn checkpoint_due(&mut self) -> Result<Option<Instant>> {
         let due = self.checkpoints.as_ref().and_then(|w| w.due);
         if due.is_some_and(|when| when <= Instant::now()) {
-            self.save_desktop(false)?;
+            self.save_desktop(Save::Automatic)?;
             return Ok(self.checkpoints.as_ref().and_then(|w| w.due));
         }
         Ok(due)
@@ -35,7 +35,7 @@ impl State {
         }
     }
 
-    pub(in crate::compositor) fn save_desktop(&mut self, wait: bool) -> Result<()> {
+    pub(in crate::compositor) fn save_desktop(&mut self, save: Save) -> Result<()> {
         let font = self
             .terminal_renderer
             .as_ref()
@@ -55,6 +55,6 @@ impl State {
         self.checkpoints
             .as_mut()
             .context("only named sessions can be saved")?
-            .submit(desktop, wait)
+            .submit(desktop, save)
     }
 }

@@ -231,7 +231,8 @@ impl Compositor {
     fn run_loop(mut self) -> Result<()> {
         let result = self.dispatch().and_then(|()| {
             if matches!(self.runtime, RuntimeDir::Named(_)) && self.state.failure.is_none() {
-                self.state.save_desktop(true)?;
+                self.state
+                    .save_desktop(crate::session::store::Save::Shutdown)?;
             }
             Ok(())
         });

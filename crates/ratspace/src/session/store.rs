@@ -211,6 +211,12 @@ fn write(path: &Path, mut desktop: Desktop, previous: &mut Option<Previous>) -> 
     Ok(())
 }
 
+pub(crate) enum Save {
+    Automatic,
+    Requested(SyncSender<Result<()>>),
+    Shutdown,
+}
+
 struct Job {
     desktop: Desktop,
     reply: Option<SyncSender<Result<()>>>,
@@ -265,9 +271,9 @@ impl Writer {
             .get_or_insert_with(|| Instant::now() + Duration::from_secs(2));
     }
 
-    pub fn submit(&mut self, desktop: Desktop, wait: bool) -> Result<()> {
-        self.due = None;
-        if wait {
+    pub fn submit(&mut self, desktop: Desktop, save: Save) -> Result<()> {
+        // Only final shutdown can wait on storage on the compositor thread.
+        if matches!(save, Save::Shutdown) {
             let (reply, result) = mpsc::sync_channel(1);
             self.tx
                 .send(Job {
@@ -277,12 +283,17 @@ impl Writer {
                 .context("checkpoint writer stopped")?;
             return result.recv()?;
         }
-        match self.tx.try_send(Job {
-            desktop,
-            reply: None,
-        }) {
-            Ok(()) => (),
-            Err(TrySendError::Full(_)) => self.schedule(),
+        let reply = match save {
+            Save::Requested(reply) => Some(reply),
+            _ => None,
+        };
+        match self.tx.try_send(Job { desktop, reply }) {
+            Ok(()) => self.due = None,
+            Err(TrySendError::Full(job)) => {
+                self.due = None;
+                self.schedule();
+                ensure!(job.reply.is_none(), "checkpoint queue busy, try again");
+            }
             Err(TrySendError::Disconnected(_)) => anyhow::bail!("checkpoint writer stopped"),
         }
         Ok(())

@@ -115,6 +115,13 @@ impl State {
                                 .map(|()| json!({"switching": request.params["name"]}))
                                 .map_err(RpcError::from)
                         }
+                        server::Transport::Checkpoint(reply) => {
+                            state.api_request(&mut request).and_then(|value| {
+                                state
+                                    .save_desktop(crate::session::store::Save::Requested(reply))?;
+                                Ok(value)
+                            })
+                        }
                         server::Transport::Request => state.api_request(&mut request),
                     };
                     let response = match result {
@@ -199,10 +206,7 @@ impl State {
             self.schedule_save();
         }
         match request.method.as_str() {
-            "session.save" => {
-                self.save_desktop(true)?;
-                Ok(json!({"saved":self.api.session.as_ref().map(|info| &info.name)}))
-            }
+            "session.save" => Ok(json!({"saved":self.api.session.as_ref().map(|info| &info.name)})),
             "session.get" => Ok(json!(self.api.session)),
             "session.detach" => {
                 if self.api.session.is_none() {
@@ -222,7 +226,6 @@ impl State {
                 {
                     return Err(RpcError::not_found("session"));
                 }
-                self.save_desktop(true)?;
                 Ok(json!({"stopping": name}))
             }
             "ping" => Ok(json!({"version": 1})),

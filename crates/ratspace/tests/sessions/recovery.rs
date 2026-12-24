@@ -406,3 +406,22 @@ fn save_repairs_a_checkpoint_changed_outside_the_host() {
     home.run(&["session", "save", "work"]);
     assert_eq!(fs::read(&path).unwrap(), bytes);
 }
+
+#[test]
+fn failed_save_does_not_acknowledge_a_stop_or_lose_the_session() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    home.run(&["session", "save", "work"]);
+    let path = home.checkpoint();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    home.fails(&["session", "save", "work"]);
+    home.fails(&["session", "stop", "work"]);
+    assert_eq!(
+        home.run(&["session", "inspect", "work"])["pid"],
+        info["pid"]
+    );
+    fs::remove_dir(&path).unwrap();
+    home.run(&["session", "stop", "work"]);
+    assert!(path.is_file());
+}

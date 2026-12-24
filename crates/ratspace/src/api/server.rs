@@ -40,6 +40,7 @@ pub(crate) enum Transport {
     Request,
     Subscribe(Subscriber),
     Switch(UnixStream),
+    Checkpoint(mpsc::SyncSender<Result<()>>),
 }
 
 pub(crate) fn start<D: 'static>(
@@ -202,7 +203,13 @@ fn dispatch(
     events: &mut Option<subscription::Events>,
 ) -> Result<Response> {
     let deadline = Instant::now() + REQUEST_TIMEOUT;
+    let mut checkpoint = None;
     let transport = match request.method.as_str() {
+        "session.save" | "session.stop" => {
+            let (reply, result) = mpsc::sync_channel(1);
+            checkpoint = Some(result);
+            Transport::Checkpoint(reply)
+        }
         "events.subscribe" => {
             let (subscriber, receiver) = subscription::channel()?;
             *events = Some(receiver);
@@ -223,7 +230,26 @@ fn dispatch(
             transport,
         }))
         .map_err(|_| anyhow::anyhow!("compositor unavailable"))?;
-    receiver
-        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-        .context("compositor did not respond")
+    let remaining = || deadline.saturating_duration_since(Instant::now());
+    let response = receiver
+        .recv_timeout(remaining())
+        .context("compositor did not respond")?;
+    // Only the calling client waits for the durable write. A timeout or write
+    // error must never turn a stop request into an unacknowledged shutdown.
+    if response.error.is_none()
+        && let Some(result) = checkpoint
+    {
+        match result.recv_timeout(remaining()) {
+            Ok(Ok(())) => (),
+            Ok(Err(e)) => return Ok(Response::error(response.id, -32000, e.to_string())),
+            Err(_) => {
+                return Ok(Response::error(
+                    response.id,
+                    -32000,
+                    "checkpoint writer did not respond",
+                ));
+            }
+        }
+    }
+    Ok(response)
 }
