@@ -2279,7 +2279,7 @@ dependencies = [
 
 [[package]]
 name = "ratatui-smithay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "parley",
@@ -2336,7 +2336,7 @@ dependencies = [
 
 [[package]]
 name = "ratspace"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "base64",
@@ -2370,7 +2370,7 @@ dependencies = [
 
 [[package]]
 name = "ratspace-component"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "crossterm",
  "ratatui",
