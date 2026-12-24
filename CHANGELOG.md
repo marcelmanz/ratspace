@@ -2,11 +2,13 @@
 
 ### ratspace v0.3.0 🐀🌌
 
-- **[Persistent sessions](https://ratspace.io/docs/sessions.html)**: Detach and reconnect to running terminals, Wayland apps and components from a window or Linux console.
-- **[Session switcher](https://ratspace.io/docs/sessions.html#switch-sessions)**: Pick a desktop from the CLI or switch in place with the Sessions component.
-- **[Session resurrection](https://ratspace.io/docs/sessions.html#restore-after-a-restart)**: Recover tabs, pane layouts, working directories, Space positions and component connections after a restart.
-- **[Command recovery](https://ratspace.io/docs/sessions.html#resume-a-command)**: Confirm before resuming Codex, Claude Code, custom components or commands saved with `--resume`.
-- **[Headless desktops](https://ratspace.io/docs/sessions.html#run-without-a-display)**: Start and control a local workspace without a display through the CLI or [API](https://ratspace.io/docs/protocol.html#named-sessions).
+- **[Persistent sessions](https://ratspace.io/docs/sessions.html)** keep terminals, graphical apps and components running after you detach with `Leader+D`.
+- The **[session switcher](https://ratspace.io/docs/sessions.html#switch-sessions)** lets you switch desktops from the CLI or the Sessions component.
+- **[Session resurrection](https://ratspace.io/docs/sessions.html#restore-after-a-restart)** restores tabs, layouts, directories, Space positions and component connections after a reboot.
+- **[Command recovery](https://ratspace.io/docs/sessions.html#resume-a-command)** asks before resuming Codex, Claude Code or commands saved with `--resume`.
+- **[Headless mode](https://ratspace.io/docs/sessions.html#run-without-a-display)** runs desktops without a display. Detached sessions use less CPU and memory.
+- **[Automatic TTY detection](https://ratspace.io/docs/#run-ratspace)** lets you skip `--tty` on Linux consoles. Press `Enter` to start or `q` to quit at the splash screen.
+- The **[component picker](https://ratspace.io/docs/components.html#open-a-component)** supports `hjkl` navigation and `/` search. [Connections](https://ratspace.io/docs/components.html#connect-panes) light up as data moves between panes.
 
 ### ratspace v0.2.0 🐀🌌
 
