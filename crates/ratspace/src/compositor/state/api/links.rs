@@ -49,7 +49,10 @@ impl State {
         if connect {
             dest.sources.push(source)
         } else {
-            dest.sources.retain(|id| *id != source)
+            dest.sources.retain(|id| *id != source);
+            if let Some(renderer) = &mut self.terminal_renderer {
+                renderer.transfers.disconnect(source, target);
+            }
         }
         dest.invalidate();
         self.redraw_terminal()?;
@@ -69,17 +72,27 @@ impl State {
             .filter(|p| p.component_name().is_some())
             .ok_or_else(|| RpcError::not_found("component"))?;
         match request.method.as_str() {
-            "component.snapshot" => Ok(self.api_snapshot(Some(&pane.sources))?),
+            "component.snapshot" => {
+                let snapshot = self.api_snapshot(Some(&pane.sources))?;
+                if let Some(renderer) = &mut self.terminal_renderer {
+                    renderer.transfers.snapshot(&pane.sources, id, &snapshot);
+                }
+                Ok(snapshot)
+            }
             "component.inputs" => {
                 let inputs = pane.sources.iter().filter_map(|&source| {
                     let p = mux.pane(source)?;
                     let cwd = p.working_directory();
-                    Some(json!({
+                    let input = json!({
                         "id": source.external(),
                         "component": p.component_name(),
                         "cwd": cwd.as_deref().and_then(std::path::Path::to_str),
                         "data": p.output,
-                    }))
+                    });
+                    if let Some(renderer) = &mut self.terminal_renderer {
+                        renderer.transfers.inputs(source, id, &input);
+                    }
+                    Some(input)
                 });
                 Ok(Value::Array(inputs.collect()))
             }

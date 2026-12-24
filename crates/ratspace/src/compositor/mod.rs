@@ -4,6 +4,7 @@ mod pane_style;
 mod renderer;
 pub(crate) mod state;
 mod status;
+mod transfers;
 
 use std::time::Duration;
 

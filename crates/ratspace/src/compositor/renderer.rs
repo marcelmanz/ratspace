@@ -364,6 +364,7 @@ impl UiPalette {
 /// Adapts VT screen changes into the Ratatui and Smithay terminal renderer.
 pub(super) struct TerminalRenderer {
     renderer: RatatuiSmithay,
+    pub(super) transfers: super::transfers::Transfers,
     pane_fonts: pane_fonts::PaneFonts,
     tab_renderer: RatatuiSmithay,
     splash_renderer: Option<RatatuiSmithay>,
@@ -536,15 +537,7 @@ impl TerminalRenderer {
             self.ui.twinkle_strength,
         );
         let now = std::time::Instant::now();
-        let ports = connectors::draw_space(
-            &mut self.cells,
-            space,
-            mux,
-            hidden,
-            &self.ui,
-            self.pane_style.space_frame(false).is_some(),
-            now,
-        );
+        let ports = connectors::draw_space(self, space, mux, hidden, now);
         for exit in &space.exits {
             let scale = exit.scale(now);
             let width = (f64::from(exit.frame.area.width) * scale).round() as u16;
@@ -723,6 +716,7 @@ impl TerminalRenderer {
 
         Ok(Self {
             renderer,
+            transfers: Default::default(),
             pane_fonts: Default::default(),
             tab_renderer,
             splash_renderer: None,
@@ -821,13 +815,7 @@ impl TerminalRenderer {
         self.pane_fonts.begin();
         for floating in [false, true] {
             if floating {
-                connectors::join_tiled(
-                    &mut self.cells,
-                    panes,
-                    self.pane_style,
-                    floating_panes,
-                    hidden_panes,
-                );
+                connectors::join_tiled(self, panes, floating_panes, hidden_panes);
             }
             for &(id, pane, frame) in panes {
                 if floating_panes.contains(&id) != floating || hidden_panes.contains(&id) {

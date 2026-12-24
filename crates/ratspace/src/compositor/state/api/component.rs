@@ -174,6 +174,9 @@ impl State {
                 .context("component unavailable")?;
             self.pty_reapers
                 .push(std::mem::replace(current, next).close());
+            if let Some(renderer) = &mut self.terminal_renderer {
+                renderer.transfers.forget(id);
+            }
             self.api
                 .record(source.unwrap_or(id), "Component opened", name);
             self.shell_key_repeat = None;

@@ -134,7 +134,10 @@ impl State {
             }
         }
 
-        let mut changed = false;
+        let mut changed = self
+            .terminal_renderer
+            .as_mut()
+            .is_some_and(|renderer| renderer.transfers.frame_due(now));
         let mut layout_changed = false;
         let mut pane_ids: Vec<_> = self
             .multiplexer

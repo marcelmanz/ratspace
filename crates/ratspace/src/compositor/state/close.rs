@@ -86,6 +86,9 @@ impl State {
     }
 
     pub(super) fn forget_pane(&mut self, id: PaneId) -> Result<()> {
+        if let Some(renderer) = &mut self.terminal_renderer {
+            renderer.transfers.forget(id);
+        }
         self.space.handle = None;
         if self
             .space
