@@ -49,6 +49,10 @@ Hold your [<kbd>Leader</kbd> key](#configuration) for shortcuts.
 
 ## Configuration
 
+Ratspace reads `~/.config/ratspace/ratspace.toml`. If it's missing, Ratspace checks
+`/etc/xdg/ratspace/ratspace.toml`. You can change these locations with
+`XDG_CONFIG_HOME` and `XDG_CONFIG_DIRS`. Missing settings use built-in defaults.
+
 Download the [default config](../../crates/ratspace/config/ratspace.toml) if you don't have one yet.
 
 ```sh
