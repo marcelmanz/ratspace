@@ -16,9 +16,23 @@ pub(crate) struct Start {
     /// Virtual output resolution for a new session (default 1920x1080).
     #[arg(long, value_name = "WIDTHxHEIGHT")]
     size: Option<VirtualSize>,
-    /// Run without a display (currently the default).
+    /// Create in the background (the default for session create).
     #[arg(long)]
     headless: bool,
+}
+
+#[derive(Args)]
+pub(crate) struct Open {
+    name: Option<Name>,
+    /// Initial resolution before a viewer connects.
+    #[arg(long, value_name = "WIDTHxHEIGHT")]
+    size: Option<VirtualSize>,
+    /// Leave the desktop running in the background.
+    #[arg(long, conflicts_with = "tty")]
+    headless: bool,
+    /// Display the session on the current virtual console.
+    #[arg(long)]
+    tty: bool,
 }
 
 #[derive(Subcommand)]
@@ -37,15 +51,63 @@ pub(super) fn existing(name: &Name) -> Result<Info> {
     session::lookup(name)?.with_context(|| format!("no running session named '{name}'"))
 }
 
-pub(super) fn start(start: Start, reuse: bool, json: bool) -> Result<()> {
-    let info = session::launch(&start.name, start.size.unwrap_or_default(), reuse)?;
-    describe(&info, json)
+pub(super) fn open(options: Open, json: bool) -> Result<()> {
+    ensure!(!(json && options.tty), "choose either --json or --tty");
+    let name = match options.name {
+        Some(name) => name,
+        None => {
+            ensure!(!json && !options.headless, "specify a session name");
+            let Some(name) = super::picker::pick(true)? else {
+                return Ok(());
+            };
+            name
+        }
+    };
+    let info = session::launch(&name, options.size.unwrap_or_default(), true)?;
+    let tty = options.tty || crate::output::detect_tty();
+    if options.headless || json || (!tty && !crate::output::has_display()) {
+        return describe(&info, json);
+    }
+    view(info, tty)
+}
+
+pub(super) fn attach(name: Option<Name>, tty: bool) -> Result<()> {
+    let name = match name {
+        Some(name) => name,
+        None => {
+            let Some(name) = super::picker::pick(false)? else {
+                return Ok(());
+            };
+            name
+        }
+    };
+    view(existing(&name)?, tty || crate::output::detect_tty())
+}
+
+fn view(info: Info, tty: bool) -> Result<()> {
+    ensure!(
+        tty || crate::output::has_display(),
+        "attach from a graphical desktop or a Linux virtual console"
+    );
+    ensure!(
+        std::env::var_os("WAYLAND_DISPLAY").as_deref() != Some(info.wayland_display.as_os_str()),
+        "cannot display a session inside itself"
+    );
+    crate::Compositor::attach(&crate::Config::load()?, &info, tty)
 }
 
 fn summary(info: &Info) {
     println!(
-        "{}  {}x{}  pid {}",
-        info.name, info.width, info.height, info.pid
+        "{}  {}x{}  pid {}  {}",
+        info.name,
+        info.width,
+        info.height,
+        info.pid,
+        if info.attached {
+            "attached"
+        } else {
+            "detached"
+        }
     );
 }
 
@@ -83,7 +145,10 @@ fn stop(name: Name, json: bool) -> Result<()> {
 
 pub(super) fn run(command: SessionCommand, json: bool) -> Result<()> {
     match command {
-        SessionCommand::Create(options) => start(options, false, json),
+        SessionCommand::Create(options) => describe(
+            &session::launch(&options.name, options.size.unwrap_or_default(), false)?,
+            json,
+        ),
         SessionCommand::List => {
             let sessions = session::list()?;
             if json {

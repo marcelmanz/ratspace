@@ -1,5 +1,6 @@
 //! Human and script friendly client for the local workspace API.
 mod component;
+mod picker;
 mod session;
 use session::SessionCommand;
 
@@ -59,8 +60,17 @@ pub(crate) enum Command {
         name: crate::session::Name,
         size: crate::output::headless::VirtualSize,
     },
-    /// Start or reuse a named local desktop in the background.
-    Open(session::Start),
+    /// Create or resume a local desktop. Omit NAME to pick a session.
+    Open(session::Open),
+    /// View a running session without creating one.
+    Attach {
+        name: Option<crate::session::Name>,
+        /// Display the session on the current virtual console.
+        #[arg(long)]
+        tty: bool,
+    },
+    /// Disconnect a viewer and leave the session running.
+    Detach { name: Option<crate::session::Name> },
     /// Manage local persistent desktops.
     Session {
         #[command(subcommand)]
@@ -203,7 +213,7 @@ impl EntityCommand {
 pub(crate) fn run(cli: Cli) -> Result<()> {
     let Cli {
         socket,
-        session,
+        mut session,
         json: json_output,
         command,
         ..
@@ -231,7 +241,24 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
             if explicit_target {
                 bail!("pass the session name directly to open");
             }
-            return session::start(start, true, json_output);
+            return session::open(start, json_output);
+        }
+        Command::Attach { name, tty } => {
+            if explicit_target || json_output {
+                bail!("use ratspace attach [NAME] [--tty]");
+            }
+            return session::attach(name, tty);
+        }
+        Command::Detach { name } => {
+            if let Some(name) = name {
+                if explicit_target {
+                    bail!("choose a single session to detach");
+                }
+                session = Some(name);
+            } else if !explicit_target && inherited_socket.is_none() {
+                bail!("use ratspace detach NAME outside a session");
+            }
+            ("session.detach".into(), None)
         }
         Command::Session { command } => {
             if explicit_target {
@@ -398,7 +425,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
                 println!("{}", result["id"].as_str().unwrap_or_default());
                 return Ok(());
             }
-            "pane.send" | "pane.close" | "workspace.mode" => return Ok(()),
+            "pane.send" | "pane.close" | "workspace.mode" | "session.detach" => return Ok(()),
             _ => {}
         }
     }
