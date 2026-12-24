@@ -1,0 +1,206 @@
+//! Exercise the real session host without requiring a graphics stack in CI.
+use super::{Home, client, until};
+use rustix::net::{
+    self, AddressFamily, RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SocketAddrUnix,
+    SocketFlags, SocketType,
+};
+use serde_json::{Value, json};
+use std::{
+    fs::File,
+    io::{IoSliceMut, Read, Write},
+    mem::MaybeUninit,
+    os::unix::{fs::PermissionsExt, net::UnixStream},
+    path::Path,
+    time::Duration,
+};
+
+struct Viewer(UnixStream);
+
+impl Viewer {
+    fn connect(info: &Value) -> Self {
+        let socket = Path::new(info["socket"].as_str().unwrap());
+        let path = socket.with_file_name(
+            socket
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .replacen("api-", "ui-", 1),
+        );
+        assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        let fd = net::socket_with(
+            AddressFamily::UNIX,
+            SocketType::SEQPACKET,
+            SocketFlags::CLOEXEC,
+            None,
+        )
+        .unwrap();
+        net::connect(&fd, &SocketAddrUnix::new(path).unwrap()).unwrap();
+        let stream = UnixStream::from(fd);
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        Self(stream)
+    }
+
+    fn send(&self, packet: Value) {
+        (&self.0).write_all(packet.to_string().as_bytes()).unwrap();
+    }
+
+    fn receive(&self) -> (Value, Option<File>) {
+        let mut bytes = [0; 1024];
+        let mut storage = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = RecvAncillaryBuffer::new(&mut storage);
+        let msg = net::recvmsg(
+            &self.0,
+            &mut [IoSliceMut::new(&mut bytes)],
+            &mut control,
+            RecvFlags::CMSG_CLOEXEC,
+        )
+        .unwrap();
+        let file = control.drain().find_map(|msg| match msg {
+            RecvAncillaryMessage::ScmRights(mut fds) => fds.next().map(File::from),
+            _ => None,
+        });
+        (serde_json::from_slice(&bytes[..msg.bytes]).unwrap(), file)
+    }
+
+    fn attach(info: &Value) -> Self {
+        let peer = Self::connect(info);
+        assert_eq!(peer.receive().0, json!({"Hello":1}));
+        peer.send(json!({"Resize":{"width":800,"height":480,"scale":1.0}}));
+        let (msg, file) = peer.receive();
+        assert_eq!(msg["Frame"]["damage"], json!([0, 0, 800, 480]));
+        let mut bytes = Vec::new();
+        let mut file = file.unwrap();
+        assert!(
+            file.set_len(1).is_err(),
+            "viewer can truncate server buffer"
+        );
+        file.read_to_end(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), 800 * 480 * 4);
+        assert!(
+            bytes.as_chunks::<4>().0.iter().any(|p| p != &bytes[..4]),
+            "blank frame"
+        );
+        peer
+    }
+
+    fn key(&self, code: u32, pressed: bool) {
+        self.send(json!({"Key":{"code":code,"pressed":pressed,"time":123456}}));
+    }
+}
+
+#[test]
+fn single_viewer_backpressure_resize_and_detach() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let peer = Viewer::attach(&info);
+    assert_eq!(Viewer::connect(&info).receive().0, "Busy");
+    let inspect = || home.run(&["session", "inspect", "work"]);
+    until(|| inspect()["attached"] == true);
+    assert_eq!(inspect()["width"], 800);
+    // Keep the frame outstanding. The API and PTY must still make progress.
+    peer.send(json!({"Resize":{"width":960,"height":600,"scale":1.0}}));
+    peer.key(38, true); // A
+    peer.key(38, false);
+    until(|| {
+        home.run(&["-s", "work", "capture", "-b", "pane-1"])["text"]
+            .as_str()
+            .unwrap()
+            .trim_end()
+            .ends_with('a')
+    });
+    assert_eq!(inspect()["width"], 800);
+    peer.send(json!("Ready"));
+    let (frame, file) = peer.receive();
+    assert_eq!(frame["Frame"]["damage"], json!([0, 0, 960, 600]));
+    assert_eq!(file.unwrap().metadata().unwrap().len(), 960 * 600 * 4);
+    peer.send(json!("Ready"));
+    assert_eq!(home.run(&["detach", "work"]), json!({"detached":true}));
+    until(|| inspect()["attached"] == false);
+    assert_eq!(inspect()["pid"], info["pid"]);
+    assert_eq!(
+        home.run(&["-s", "work", "detach"]),
+        json!({"detached":false})
+    );
+    let second = Viewer::attach(&info);
+    second.key(64, true); // default leader
+    second.key(40, true); // D
+    until(|| inspect()["attached"] == false);
+    let third = Viewer::attach(&info);
+    third.key(42 + 8, true); // Simulate a crash while holding Shift.
+    drop(third);
+    until(|| inspect()["attached"] == false);
+    let fourth = Viewer::attach(&info);
+    fourth.key(56, true); // B
+    fourth.key(56, false);
+    until(|| {
+        home.run(&["-s", "work", "capture", "-b", "pane-1"])["text"]
+            .as_str()
+            .unwrap()
+            .trim_end()
+            .ends_with("ab")
+    });
+}
+
+#[test]
+fn viewer_loss_preserves_wayland_apps_and_components() {
+    let home = Home::new();
+    let info = home.run(&["open", "work", "--size", "1280x720"]);
+    let explorer = home.run(&[
+        "-s",
+        "work",
+        "component",
+        "run",
+        "explorer",
+        "--pane",
+        "pane-1",
+    ]);
+    client::exercise(
+        UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+        || {
+            let apps = || home.run(&["-s", "work", "app", "list"]);
+            let initial = apps();
+            let peer = Viewer::attach(&info);
+            drop(peer);
+            until(|| home.run(&["session", "inspect", "work"])["attached"] == false);
+            let second = Viewer::attach(&info);
+            second.send(json!("Ready"));
+            assert_eq!(initial, apps());
+            let panes = home.run(&["-s", "work", "pane", "list"]);
+            assert_eq!(panes[1]["pid"], explorer["pid"]);
+            home.run(&["-s", "work", "close", initial[0]["pane"].as_str().unwrap()]);
+        },
+    );
+}
+
+#[test]
+fn invalid_viewer_is_disconnected_without_losing_the_shell() {
+    let home = Home::new();
+    let info = home.run(&["session", "create", "work"]);
+    let mut peer = Viewer::connect(&info);
+    assert_eq!(peer.receive().0, json!({"Hello":1}));
+    peer.send(json!({"Resize":{"width":9999999,"height":1,"scale":1.0}}));
+    assert_eq!(peer.0.read(&mut [0; 16]).unwrap(), 0);
+    assert_eq!(home.run(&["session", "inspect", "work"]), info);
+    let _peer = Viewer::attach(&info);
+}
+
+#[test]
+fn empty_session_can_detach_and_restart_from_the_splash() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    home.run(&["-s", "work", "close", "pane-1"]);
+    let snapshot = || home.run(&["-s", "work", "workspace", "snapshot"]);
+    until(|| snapshot()["mode"] == "splash");
+    let viewer = Viewer::attach(&info);
+    viewer.key(64, true);
+    viewer.key(40, true);
+    until(|| snapshot()["output"]["attached"] == false);
+    let next = Viewer::attach(&info);
+    next.send(json!("Ready"));
+    next.key(36, true); // Enter
+    next.key(36, false);
+    until(|| snapshot()["mode"] == "multiplexer");
+    assert_eq!(snapshot()["panes"].as_array().unwrap().len(), 1);
+}

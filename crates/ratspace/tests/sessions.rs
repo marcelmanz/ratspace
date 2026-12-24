@@ -1,6 +1,8 @@
 //! Exercise independent CLI invocations against real named compositors.
 #[path = "headless/client.rs"]
 mod client;
+#[path = "sessions/viewer.rs"]
+mod viewer;
 
 use ratspace_component::workspace::request;
 use serde_json::{Value, json};
