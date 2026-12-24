@@ -4,8 +4,9 @@ mod validate;
 use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use anyhow::{Context, Result};
+use ratatui::layout::Rect;
 use ratspace_component::workspace::Scope;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::{Deserialize, Serialize};
 
 use super::{Multiplexer, Pane, PaneHost, PaneId, Tab};
@@ -138,7 +139,16 @@ impl Layout {
         }
     }
 
-    pub(crate) fn restore(self, host: &PaneHost, (cols, rows): (u16, u16)) -> Result<Multiplexer> {
+    pub(crate) fn restore(
+        self,
+        host: &PaneHost,
+        (cols, rows): (u16, u16),
+        content: impl Fn(Rect) -> Rect,
+    ) -> Result<Multiplexer> {
+        // Only the active tab gets a regular resize pass. Initialize the
+        // others at their actual split sizes before their first frame.
+        let area = Rect::new(0, 0, cols, rows);
+        let areas: FxHashMap<_, _> = self.tabs.iter().flat_map(|tab| tab.arrange(area)).collect();
         let last = self
             .panes
             .iter()
@@ -149,6 +159,8 @@ impl Layout {
         let mut panes = BTreeMap::new();
         for saved in self.panes {
             let id = saved.id;
+            let area = content(*areas.get(&id).context("missing saved pane area")?);
+            let (cols, rows) = super::pane::grid_size(area.width, area.height, saved.font_scale);
             let cwd = saved.cwd.filter(|p| p.is_absolute() && p.is_dir());
             // Never rerun a command from a fallback directory.
             let resume = saved.resume.filter(|_| cwd.is_some());
@@ -164,6 +176,7 @@ impl Layout {
                 };
                 let mut pane = Pane::component(launch, &cwd, host, id, c.sources.first().copied())?;
                 pane.sources = c.sources;
+                pane.resize(cols, rows)?;
                 pane
             } else {
                 let spec = CommandSpec {

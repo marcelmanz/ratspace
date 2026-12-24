@@ -327,7 +327,7 @@ impl Pane {
     }
 }
 
-fn grid_size(width: u16, height: u16, scale: f32) -> (u16, u16) {
+pub(super) fn grid_size(width: u16, height: u16, scale: f32) -> (u16, u16) {
     let cells = |n| (f32::from(n) / scale).round().max(1.0) as u16;
     (cells(width), cells(height))
 }

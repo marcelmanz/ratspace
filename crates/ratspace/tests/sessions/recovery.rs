@@ -425,3 +425,19 @@ fn failed_save_does_not_acknowledge_a_stop_or_lose_the_session() {
     home.run(&["session", "stop", "work"]);
     assert!(path.is_file());
 }
+
+#[test]
+fn restores_component_dimensions_before_visiting_an_inactive_tab() {
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    home.run(&["component", "run", "explorer", "--pane", "pane-1"]);
+    let inspect = || home.run(&["component", "inspect", "pane-2"]);
+    let before = inspect();
+    assert!(before["cols"].as_u64().unwrap() > 1);
+    home.run(&["run", "--", "sleep", "60"]);
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    let restored = inspect();
+    assert_eq!(restored["cols"], before["cols"]);
+    assert_eq!(restored["rows"], before["rows"]);
+}

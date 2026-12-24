@@ -13,7 +13,9 @@ impl State {
             .as_mut()
             .context("missing renderer")?
             .set_font_size(saved.font)?;
-        self.multiplexer = Some(layout.restore(&self.host, self.terminal_size())?);
+        self.multiplexer = Some(layout.restore(&self.host, self.terminal_size(), |rect| {
+            self.pane_style.inner_area(rect)
+        })?);
         self.resize_terminal()?;
         self.restore_space(saved.space)?;
         self.request_redraw();
