@@ -155,14 +155,7 @@ impl State {
                 .and_then(Pane::working_directory)
                 .or_else(|| pane.working_directory())
                 .context("cannot determine component directory")?;
-            let mut next = Pane::component(
-                launch,
-                &cwd,
-                &self.socket_name,
-                &self.environment,
-                id,
-                source,
-            )?;
+            let mut next = Pane::component(launch, &cwd, &self.host, id, source)?;
             next.sources.clone_from(&pane.sources);
             next.font_scale = pane.font_scale;
             let (cols, rows) = pane.size();

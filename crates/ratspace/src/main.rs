@@ -9,7 +9,6 @@ mod terminal;
 use clap::Parser;
 use compositor::Compositor;
 use config::Config;
-use multiplexer::{Multiplexer, Pane, PaneId};
 
 fn main() -> anyhow::Result<()> {
     let cli = api::cli::Cli::parse();
@@ -30,16 +29,7 @@ fn main() -> anyhow::Result<()> {
     } else {
         Compositor::new(&config)?
     };
-    let (cols, rows) = compositor.terminal_size();
-    let pane = Pane::new(
-        cols,
-        rows,
-        compositor.wayland_display(),
-        compositor.environment(),
-        PaneId::first(),
-    )?;
-
-    compositor.run(Multiplexer::new(pane))
+    compositor.run()
 }
 
 fn create_tty_compositor(config: &Config) -> anyhow::Result<Compositor> {

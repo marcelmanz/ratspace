@@ -3,6 +3,7 @@
 //! Key bindings use key names such as `F2`, `Enter`, or `t`, prefixed by a configured leader modifier.
 
 mod component;
+mod host;
 mod layout;
 mod movement;
 mod pane;
@@ -14,6 +15,7 @@ use serde::Deserialize;
 use self::layout::PaneLayout;
 use crate::terminal::status::State as ProgramState;
 
+pub(crate) use host::PaneHost;
 pub(crate) use layout::SplitAxis;
 pub(crate) use movement::PaneMove;
 pub(crate) use pane::Pane;

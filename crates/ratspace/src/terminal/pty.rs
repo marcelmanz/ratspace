@@ -1,7 +1,6 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     env,
-    ffi::OsStr,
     io::{self, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
@@ -20,7 +19,7 @@ use smithay::reexports::rustix::{
     io::Errno,
 };
 
-use crate::config;
+use crate::{config, multiplexer::PaneHost};
 
 /// Owns the shell PTY and relays its output to the app loop.
 pub struct PtySession {
@@ -69,8 +68,7 @@ impl PtySession {
     pub fn new(
         cols: u16,
         rows: u16,
-        wayland_display: &OsStr,
-        environment: &HashMap<String, String>,
+        host: &PaneHost,
         pane_id: &str,
         spec: Option<&CommandSpec>,
     ) -> Result<Self> {
@@ -104,10 +102,10 @@ impl PtySession {
             );
             command
         };
-        for (name, value) in environment {
+        for (name, value) in &host.environment {
             command.env(name, value);
         }
-        command.env(config::WAYLAND_DISPLAY, wayland_display);
+        command.env(config::WAYLAND_DISPLAY, &host.display);
         command.env("RATSPACE_PANE", pane_id);
         let child = pair
             .slave

@@ -5,8 +5,6 @@ use crossterm::event::Event;
 use ratatui::buffer::Buffer;
 use ratspace_component::protocol::{self, Request};
 use std::{
-    collections::HashMap,
-    ffi::OsStr,
     io::{BufReader, BufWriter, Write},
     path::Path,
     process::{Child, Command, Stdio},
@@ -15,7 +13,7 @@ use std::{
     time::Instant,
 };
 
-use super::PaneId;
+use super::{PaneHost, PaneId};
 use crate::terminal::{pty::OutputPoll, status::Statuses};
 
 const FRAME_QUEUE: usize = 2;
@@ -39,8 +37,7 @@ impl Component {
     pub fn spawn(
         launch: crate::components::Launch<'_>,
         cwd: &Path,
-        display: &OsStr,
-        env: &HashMap<String, String>,
+        host: &PaneHost,
         id: PaneId,
         source: Option<PaneId>,
     ) -> Result<Self> {
@@ -52,7 +49,9 @@ impl Component {
         } else {
             Command::new(name)
         };
-        command.envs(env).env_remove("RATSPACE_PREVIEW_FILE");
+        command
+            .envs(&host.environment)
+            .env_remove("RATSPACE_PREVIEW_FILE");
         if let Some(file) = file {
             command.env("RATSPACE_PREVIEW_FILE", file);
         }
@@ -62,7 +61,7 @@ impl Component {
         }
         let mut child = command
             .current_dir(cwd)
-            .env("WAYLAND_DISPLAY", display)
+            .env("WAYLAND_DISPLAY", &host.display)
             .env("RATSPACE_COMPONENT_PROTOCOL", protocol::VERSION)
             .env("RATSPACE_PANE", id.external())
             .env(

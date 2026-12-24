@@ -1,6 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
-    ffi::OsString,
+    collections::HashSet,
     rc::Rc,
     sync::Arc,
     time::{Duration, Instant},
@@ -35,7 +34,7 @@ use smithay::{
 
 use crate::{
     config::{BarPosition, Config},
-    multiplexer::{Multiplexer, PaneId},
+    multiplexer::{Multiplexer, PaneHost, PaneId},
 };
 
 use super::input::PaneMode;
@@ -54,6 +53,7 @@ mod pane_geometry;
 mod pane_mode;
 mod panes;
 mod pointer;
+mod polling;
 pub(super) mod space;
 mod space_input;
 mod terminal_pointer;
@@ -73,8 +73,7 @@ const WINDOW_FADE_DURATION: Duration = Duration::from_millis(200);
 
 /// Holds Wayland protocol state and the terminal panes shown on the output.
 pub(crate) struct State {
-    /// Socket name passed to the shell for Wayland client connections.
-    pub(super) socket_name: OsString,
+    pub(super) host: PaneHost,
     /// Handle for publishing globals and managing connected clients.
     display_handle: DisplayHandle,
     /// Signal used to stop the compositor event loop.
@@ -185,8 +184,6 @@ pub(crate) struct State {
     status_ready_at: Option<Instant>,
     /// Pane styling shared by terminal rendering and geometry calculations.
     pub(super) pane_style: PaneStyle,
-    /// Environment variables passed to every shell pane.
-    environment: HashMap<String, String>,
     /// Multiplexer receiving PTY output and keyboard input.
     pub(super) multiplexer: Option<Multiplexer>,
     /// Pixel renderer for the shell's terminal cells.
@@ -403,7 +400,10 @@ impl State {
             .context("register Wayland display")?;
 
         Ok(Self {
-            socket_name,
+            host: PaneHost {
+                display: socket_name,
+                environment: config.env.clone(),
+            },
             display_handle,
             loop_signal: event_loop.get_signal(),
             start_time: Instant::now(),
@@ -478,7 +478,6 @@ impl State {
             status_blocks: Vec::new(),
             status_ready_at: None,
             pane_style,
-            environment: config.env.clone(),
             multiplexer: None,
             terminal_renderer: None,
             space: space::Space::default(),

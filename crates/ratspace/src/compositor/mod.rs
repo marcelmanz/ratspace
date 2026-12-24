@@ -11,7 +11,10 @@ use std::time::Duration;
 use anyhow::{Context, Result, anyhow};
 use smithay::reexports::calloop::{EventLoop, timer::Timer};
 
-use crate::{config::Config, multiplexer::Multiplexer};
+use crate::{
+    config::Config,
+    multiplexer::{Multiplexer, Pane, PaneId},
+};
 
 use crate::output::WinitOutput;
 
@@ -106,23 +109,11 @@ impl Compositor {
         Ok(Self { event_loop, state })
     }
 
-    /// Returns the initial shell size in terminal cells.
-    pub fn terminal_size(&self) -> (u16, u16) {
-        self.state.terminal_size()
-    }
-
-    /// Returns the socket name used by this compositor's Wayland clients.
-    pub fn wayland_display(&self) -> &std::ffi::OsStr {
-        &self.state.socket_name
-    }
-
-    pub(crate) fn environment(&self) -> &std::collections::HashMap<String, String> {
-        self.state.shell_environment()
-    }
-
-    /// Runs the compositor until all shells exit or a compositor error occurs.
-    pub(crate) fn run(mut self, multiplexer: Multiplexer) -> Result<()> {
-        self.state.multiplexer = Some(multiplexer);
+    /// Start the first shell once the workspace endpoints and output are ready.
+    pub(crate) fn run(mut self) -> Result<()> {
+        let (cols, rows) = self.state.terminal_size();
+        let pane = Pane::new(cols, rows, &self.state.host, PaneId::first())?;
+        self.state.multiplexer = Some(Multiplexer::new(pane));
         self.state.resize_terminal()?;
         self.state.start_splash()?;
         self.state.request_redraw();

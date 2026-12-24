@@ -3,9 +3,9 @@ mod title;
 use anyhow::Result;
 use crossterm::event::Event;
 use ratatui::buffer::Buffer;
-use std::{collections::HashMap, ffi::OsStr, path::Path, thread};
+use std::{path::Path, thread};
 
-use super::{PaneId, component::Component};
+use super::{PaneHost, PaneId, component::Component};
 use crate::terminal::{
     Terminal,
     pty::{OutputPoll, PtySession},
@@ -42,21 +42,14 @@ impl Pane {
         }
     }
 
-    pub(crate) fn new(
-        cols: u16,
-        rows: u16,
-        wayland_display: &OsStr,
-        environment: &HashMap<String, String>,
-        id: PaneId,
-    ) -> Result<Self> {
-        Self::spawn(cols, rows, wayland_display, environment, id, None)
+    pub(crate) fn new(cols: u16, rows: u16, host: &PaneHost, id: PaneId) -> Result<Self> {
+        Self::spawn(cols, rows, host, id, None)
     }
 
     pub(crate) fn spawn(
         cols: u16,
         rows: u16,
-        wayland_display: &OsStr,
-        environment: &HashMap<String, String>,
+        host: &PaneHost,
         id: PaneId,
         spec: Option<&crate::terminal::pty::CommandSpec>,
     ) -> Result<Self> {
@@ -77,14 +70,7 @@ impl Pane {
             command: spec.map(|s| s.argv[0].clone()),
             content: Content::Shell {
                 terminal: Box::new(Terminal::new(cols, rows)?),
-                pty: PtySession::new(
-                    cols,
-                    rows,
-                    wayland_display,
-                    environment,
-                    &id.external(),
-                    spec,
-                )?,
+                pty: PtySession::new(cols, rows, host, &id.external(), spec)?,
                 reaped: false,
             },
             open: true,
@@ -94,12 +80,11 @@ impl Pane {
     pub(crate) fn component(
         launch: crate::components::Launch<'_>,
         cwd: &Path,
-        display: &OsStr,
-        env: &HashMap<String, String>,
+        host: &PaneHost,
         id: PaneId,
         source: Option<PaneId>,
     ) -> Result<Self> {
-        let component = Component::spawn(launch, cwd, display, env, id, source)?;
+        let component = Component::spawn(launch, cwd, host, id, source)?;
         Ok(Self {
             font_scale: 1.0,
             title: title::component(launch.name),

@@ -98,8 +98,7 @@ impl State {
         let pane = Pane::new(
             WIDTH,
             HEIGHT,
-            &self.socket_name,
-            &self.environment,
+            &self.host,
             self.multiplexer
                 .as_ref()
                 .context("multiplexer unavailable")?

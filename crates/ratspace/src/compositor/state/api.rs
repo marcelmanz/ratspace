@@ -70,10 +70,11 @@ impl State {
         let (sender, receiver) = channel::channel();
         let server = Server::start(event_loop, sender)?;
         if let Some(binary) = std::env::current_exe()?.to_str() {
-            self.environment
+            self.host
+                .environment
                 .insert("RATSPACE_BIN".into(), binary.to_owned());
         }
-        self.environment.insert(
+        self.host.environment.insert(
             "RATSPACE_SOCKET".into(),
             server
                 .path()
@@ -115,12 +116,6 @@ impl State {
             .map_err(|error| anyhow::anyhow!("register API listener: {error:?}"))?;
         self.api.server = Some(server);
         Ok(())
-    }
-
-    pub(in crate::compositor) fn shell_environment(
-        &self,
-    ) -> &std::collections::HashMap<String, String> {
-        &self.environment
     }
 
     fn api_request(&mut self, request: &Request) -> Result<Value, RpcError> {
