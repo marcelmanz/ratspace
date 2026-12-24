@@ -61,7 +61,7 @@ impl State {
             return Ok(None);
         }
         let now = Instant::now();
-        let headless = self.host.headless;
+        let headless = self.detached();
         if headless {
             if self.space.camera_animation.is_some() {
                 self.animate_space()?;

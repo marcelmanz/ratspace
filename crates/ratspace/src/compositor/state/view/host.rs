@@ -1,0 +1,314 @@
+//! Accept one interactive viewer. Malformed packets, a crashed window or a
+//! stalled consumer must never block PTYs or terminate the session.
+use super::State;
+use crate::{
+    output::shared::{self, Surface},
+    session::{
+        Info,
+        wire::{self, Pointer, Reply, Request},
+    },
+};
+use anyhow::{Result, anyhow, ensure};
+use rustix::net::{SocketFlags, accept_with};
+use smithay::{
+    backend::{input::KeyState, renderer::pixman::PixmanRenderer},
+    input::pointer::{CursorIcon, CursorImageStatus},
+    output::Output,
+    reexports::calloop::{
+        EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+        generic::Generic,
+        timer::{TimeoutAction, Timer},
+    },
+};
+use std::{
+    cell::RefCell, collections::HashSet, io, net::Shutdown, os::unix::net::UnixStream, sync::Arc,
+    time::Duration,
+};
+
+pub(in crate::compositor::state) struct Attachment {
+    socket: Arc<UnixStream>,
+    status: Option<(LoopHandle<'static, State>, RegistrationToken)>,
+    buttons: HashSet<u32>,
+    cursor: Option<CursorIcon>,
+    pub(super) surface: Option<RefCell<Surface>>,
+    resize: Option<(i32, i32, f64)>,
+    pending: bool,
+    dirty: bool,
+}
+
+impl State {
+    pub(in crate::compositor) fn listen_for_viewer(
+        event_loop: &EventLoop<'static, State>,
+        info: &Info,
+    ) -> Result<()> {
+        let handle = event_loop.handle();
+        let weak = handle.downgrade();
+        let listener = wire::listen(info)?;
+        handle
+            .insert_source(
+                Generic::new(listener, Interest::READ, Mode::Level),
+                move |_, listener, state| {
+                    if let Ok(fd) =
+                        accept_with(&**listener, SocketFlags::NONBLOCK | SocketFlags::CLOEXEC)
+                        && let Some(handle) = weak.upgrade()
+                        && let Err(error) = state.accept_viewer(&handle, UnixStream::from(fd))
+                    {
+                        eprintln!("ratspace: accept viewer: {error:#}");
+                    }
+                    Ok(PostAction::Continue)
+                },
+            )
+            .map_err(|error| anyhow!("watch viewer socket: {error:?}"))?;
+        Ok(())
+    }
+
+    fn accept_viewer(
+        &mut self,
+        handle: &LoopHandle<'static, State>,
+        socket: UnixStream,
+    ) -> Result<()> {
+        if self.attachment.is_some() {
+            wire::send(&socket, &Reply::Busy, None)?;
+            return Ok(());
+        }
+        let socket = Arc::new(socket);
+        wire::send(&socket, &Reply::Hello(wire::VERSION), None)?;
+        let weak = Arc::downgrade(&socket);
+        handle
+            .insert_source(
+                Timer::from_duration(Duration::from_secs(10)),
+                move |_, _, state| {
+                    if state.detached() && weak.upgrade().is_some_and(|peer| state.is_viewer(&peer))
+                    {
+                        state.detach_viewer();
+                    }
+                    TimeoutAction::Drop
+                },
+            )
+            .map_err(|e| anyhow!("watch viewer handshake: {e:?}"))?;
+        let peer = socket.clone();
+        handle
+            .insert_source(
+                Generic::new(socket.try_clone()?, Interest::READ, Mode::Level),
+                move |_, _, state| {
+                    for _ in 0..32 {
+                        if !state.is_viewer(&peer) {
+                            return Ok(PostAction::Remove);
+                        }
+                        let packet = match wire::receive(&peer) {
+                            Ok((packet, _)) => packet,
+                            Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                            Err(_) => {
+                                state.detach_viewer();
+                                return Ok(PostAction::Remove);
+                            }
+                        };
+                        if let Err(error) = state.handle_viewer(packet) {
+                            eprintln!("ratspace: viewer: {error:#}");
+                            state.detach_viewer();
+                            return Ok(PostAction::Remove);
+                        }
+                    }
+                    Ok(PostAction::Continue)
+                },
+            )
+            .map_err(|e| anyhow!("watch viewer input: {e:?}"))?;
+        let status = Self::start_status(handle, &self.bar_command)?.map(|(provider, token)| {
+            self.status_provider = Some(provider);
+            (handle.clone(), token)
+        });
+        self.attachment = Some(Attachment {
+            socket,
+            status,
+            buttons: HashSet::new(),
+            cursor: Some(CursorIcon::Default),
+            surface: None,
+            resize: None,
+            pending: false,
+            dirty: false,
+        });
+        Ok(())
+    }
+
+    fn is_viewer(&self, peer: &Arc<UnixStream>) -> bool {
+        self.attachment
+            .as_ref()
+            .is_some_and(|a| Arc::ptr_eq(&a.socket, peer))
+    }
+
+    fn handle_viewer(&mut self, request: Request) -> Result<()> {
+        let attachment = self.attachment.as_mut().unwrap();
+        match request {
+            Request::Resize {
+                width,
+                height,
+                scale,
+            } => {
+                shared::check_size(width, height)?;
+                ensure!(width >= 320 && height >= 200, "viewer resolution too small");
+                ensure!((0.5..=8.).contains(&scale), "invalid display scale");
+                attachment.resize = Some((width, height, scale));
+                self.request_redraw();
+            }
+            Request::Ready => {
+                ensure!(attachment.pending, "unexpected frame acknowledgement");
+                attachment.pending = false;
+                if std::mem::take(&mut attachment.dirty) {
+                    self.request_redraw();
+                }
+            }
+            Request::Clipboard => {
+                let peer = Arc::downgrade(&attachment.socket);
+                self.install_viewer_clipboard(peer)
+            }
+            Request::Focus(focused) => {
+                if !focused {
+                    self.release_buttons();
+                }
+                self.host_focus(focused);
+            }
+            Request::CapsLock(caps) => self.apply_caps_lock(caps),
+            Request::Key {
+                code,
+                pressed,
+                time,
+            } => {
+                ensure!((8..=768 + 8).contains(&code), "invalid keycode");
+                let key_state = if pressed {
+                    KeyState::Pressed
+                } else {
+                    KeyState::Released
+                };
+                self.process_key(code.into(), key_state, time, false);
+                self.display_handle.flush_clients()?;
+            }
+            Request::Pointer(pointer) => {
+                if let Pointer::Button(event) = &pointer {
+                    if event.data.pressed {
+                        ensure!(attachment.buttons.len() < 32, "too many pressed buttons");
+                        attachment.buttons.insert(event.data.code);
+                    } else {
+                        attachment.buttons.remove(&event.data.code);
+                    }
+                }
+                self.process_input_event(pointer.event());
+                self.sync_viewer_cursor()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn release_buttons(&mut self) {
+        let Some(attachment) = self.attachment.as_mut() else {
+            return;
+        };
+        for code in std::mem::take(&mut attachment.buttons) {
+            self.process_input_event(Pointer::button(0, code, false).event());
+        }
+    }
+
+    pub(in crate::compositor::state) fn detach_viewer(&mut self) -> bool {
+        if self.attachment.is_none() {
+            return false;
+        }
+        self.release_buttons();
+        self.host_focus(false);
+        self.remove_viewer_clipboard();
+        let attachment = self.attachment.take().unwrap();
+        let _ = attachment.socket.shutdown(Shutdown::Both);
+        if let Some((handle, token)) = attachment.status {
+            handle.remove(token);
+        }
+        self.status_provider = None;
+        self.status_blocks.clear();
+        self.status_ready_at = None;
+        self.dismiss_splash();
+        self.space.drag = None;
+        self.space.pointer_to_app.clear();
+        self.terminal_mouse_button = None;
+        self.dragged_pane = None;
+        self.resize_drag = None;
+        self.cancel_link();
+        self.pointer_location = None;
+        self.pane_animations.clear();
+        self.tab_transition = None;
+        self.window_fade = None;
+        if self.space.visible
+            && let Err(e) = self.animate_space()
+        {
+            eprintln!("ratspace: finish Space transition: {e:#}");
+        }
+        true
+    }
+
+    fn sync_viewer_cursor(&mut self) -> Result<()> {
+        let icon = match self.pointer_cursor() {
+            Some((_, CursorImageStatus::Named(icon))) => Some(icon),
+            Some(_) => None,
+            None => Some(CursorIcon::Default),
+        };
+        if let Some(peer) = &mut self.attachment
+            && peer.cursor != icon
+        {
+            peer.cursor = icon;
+            wire::send(
+                &peer.socket,
+                &Reply::Cursor(icon.map(|icon| icon.name().to_owned())),
+                None,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn present_view(&mut self, output: &Output) {
+        if let Err(e) = self.render_view(output) {
+            eprintln!("ratspace: present viewer frame: {e:#}");
+            self.detach_viewer();
+        }
+    }
+
+    fn render_view(&mut self, output: &Output) -> Result<()> {
+        let Some(peer) = self.attachment.as_mut() else {
+            return Ok(());
+        };
+        if peer.pending {
+            peer.dirty = true;
+            return Ok(());
+        }
+        if let Some((width, height, scale)) = peer.resize.take() {
+            let first = peer.surface.is_none();
+            if first
+                || self.output_size != (width, height)
+                || output.current_scale().fractional_scale() != scale
+            {
+                if self.pixman.is_none() {
+                    self.pixman = Some(RefCell::new(PixmanRenderer::new()?));
+                }
+                peer.surface = Some(RefCell::new(Surface::new(output, width, height)?));
+                self.set_output_size(width, height, scale)?;
+                if first
+                    && self
+                        .multiplexer
+                        .as_ref()
+                        .is_some_and(crate::multiplexer::Multiplexer::all_panes_closed)
+                {
+                    self.start_splash()?;
+                }
+            }
+        }
+        self.sync_viewer_cursor()?;
+        let Some(peer) = &self.attachment else {
+            return Ok(());
+        };
+        if let Some(surface) = &peer.surface {
+            let pending = surface.borrow_mut().present(
+                &mut self.pixman.as_ref().unwrap().borrow_mut(),
+                self,
+                output,
+                &peer.socket,
+            )?;
+            self.attachment.as_mut().unwrap().pending = pending;
+        }
+        Ok(())
+    }
+}

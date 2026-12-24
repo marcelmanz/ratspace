@@ -31,6 +31,7 @@ keys = [
 leader = "alt"
 keys = [
   { key = "Shift", action = "ShowBar" },
+  { key = "d", action = "Detach" },
   { key = "n", action = "NewPane" },
   { key = "c", action = "ToggleComponent", component = "picker" },
   { key = "e", action = "ToggleComponent", component = "explorer" },

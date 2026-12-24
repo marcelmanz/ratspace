@@ -29,6 +29,8 @@ pub(crate) enum MultiplexerAction {
     Paste,
     /// Show the status bar while the binding is held.
     ShowBar,
+    /// Disconnect from a named desktop.
+    Detach,
     /// Switch between the multiplexer and the space overview.
     ToggleSpace,
     /// Reset the space camera to the current pane.

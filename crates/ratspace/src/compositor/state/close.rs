@@ -128,7 +128,7 @@ impl State {
             }
         }
         let target = Target::Terminal(id);
-        if !self.host.headless
+        if !self.detached()
             && self.space.visible
             && self.space.transition.is_none()
             && self.space_terminal_visible(id)

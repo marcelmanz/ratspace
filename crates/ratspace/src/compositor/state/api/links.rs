@@ -74,7 +74,7 @@ impl State {
         match request.method.as_str() {
             "component.snapshot" => {
                 let snapshot = self.api_snapshot(Some(&pane.sources))?;
-                if !self.host.headless
+                if !self.detached()
                     && let Some(renderer) = &mut self.terminal_renderer
                 {
                     renderer.transfers.snapshot(&pane.sources, id, &snapshot);
@@ -82,6 +82,7 @@ impl State {
                 Ok(snapshot)
             }
             "component.inputs" => {
+                let detached = self.detached();
                 let inputs = pane.sources.iter().filter_map(|&source| {
                     let p = mux.pane(source)?;
                     let cwd = p.working_directory();
@@ -91,9 +92,7 @@ impl State {
                         "cwd": cwd.as_deref().and_then(std::path::Path::to_str),
                         "data": p.output,
                     });
-                    if !self.host.headless
-                        && let Some(renderer) = &mut self.terminal_renderer
-                    {
+                    if !detached && let Some(renderer) = &mut self.terminal_renderer {
                         renderer.transfers.inputs(source, id, &input);
                     }
                     Some(input)

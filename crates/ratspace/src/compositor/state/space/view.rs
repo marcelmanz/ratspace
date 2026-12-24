@@ -280,7 +280,7 @@ impl State {
             self.space.transition = Some((Instant::now(), true));
             self.space_focus(None);
         }
-        if self.host.headless {
+        if self.detached() {
             return self.animate_space();
         }
         self.notice = Some((
@@ -315,7 +315,7 @@ impl State {
         }
         if let Some(animation) = self.space.camera_animation.take() {
             let old_position = (self.space.x.floor(), self.space.y.floor());
-            let progress = if self.host.headless {
+            let progress = if self.detached() {
                 1.0
             } else {
                 (animation.start.elapsed().as_secs_f64() / animation.duration.as_secs_f64())
@@ -364,7 +364,7 @@ impl State {
         }
         if let Some((start, exiting)) = self.space.transition {
             let finished =
-                self.host.headless || start.elapsed() >= std::time::Duration::from_millis(260);
+                self.detached() || start.elapsed() >= std::time::Duration::from_millis(260);
             if finished {
                 self.space.transition = None;
                 if exiting {

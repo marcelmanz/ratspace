@@ -1,5 +1,6 @@
 //! The seat owns one clipboard shared by terminals and Wayland clients.
 mod transfer;
+mod viewer;
 
 use super::State;
 use crate::multiplexer::PaneId;
@@ -60,6 +61,7 @@ pub(super) struct Clipboard {
     // Keep the foreign Wayland display alive until the worker has joined.
     backend: Option<Rc<RefCell<WinitGraphicsBackend<GlesRenderer>>>>,
     host_focused: bool,
+    viewer: bool,
 }
 
 impl Clipboard {
@@ -89,6 +91,7 @@ impl Clipboard {
             sender,
             backend: None,
             host_focused: false,
+            viewer: false,
         })
     }
 }
@@ -124,11 +127,15 @@ impl State {
         drop(window);
         self.clipboard.backend = Some(backend);
         self.clipboard.worker.install(provider);
+        self.forward(crate::session::wire::Request::Clipboard);
+        self.forward(crate::session::wire::Request::Focus(focused));
         self.clipboard_focus(focused);
     }
 
     pub(super) fn clipboard_focus(&mut self, focused: bool) {
-        if self.clipboard.backend.is_none() || self.clipboard.host_focused == focused {
+        if (self.clipboard.backend.is_none() && !self.clipboard.viewer)
+            || self.clipboard.host_focused == focused
+        {
             return;
         }
         self.clipboard.host_focused = focused;

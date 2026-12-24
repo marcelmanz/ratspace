@@ -91,6 +91,7 @@ pub(crate) fn init(
         let frame = Timer::from_duration(Duration::from_nanos(1_000_000_000 / 60));
         if let Err(error) = handle.insert_source(frame, move |_, _, state| {
             armed.set(false);
+            state.present_view(&output);
             state.send_frame_callbacks(&output);
             TimeoutAction::Drop
         }) {

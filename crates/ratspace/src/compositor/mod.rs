@@ -54,6 +54,40 @@ impl Compositor {
         compositor.finish(width, height, 1.0, config)
     }
 
+    /// Only the presentation and input loop belong to the attached client.
+    pub(crate) fn attach(config: &Config, info: &crate::session::Info, tty: bool) -> Result<()> {
+        let mut event_loop = EventLoop::try_new()?;
+        let viewer = state::view::Viewer::connect(&event_loop, info)?;
+        let display = smithay::reexports::wayland_server::Display::new()?;
+        let mut state = State::new(
+            &mut event_loop,
+            display,
+            config,
+            state::view::Role::Viewer(viewer),
+        )?;
+        let ((width, height), scale) = if tty {
+            #[cfg(feature = "tty")]
+            {
+                (
+                    TtyOutput::init(&mut event_loop, &mut state, &config.pointer)?,
+                    1.0,
+                )
+            }
+            #[cfg(not(feature = "tty"))]
+            anyhow::bail!("TTY output is disabled, rebuild Ratspace with --features tty")
+        } else {
+            let window = WinitOutput::init(&mut event_loop, &mut state)?;
+            (window.size(), window.scale_factor())
+        };
+        state.set_output_size(width, height, scale)?;
+        while !state.stopped {
+            event_loop
+                .dispatch(None, &mut state)
+                .context("dispatch session viewer")?;
+        }
+        state.failure.take().map_or(Ok(()), Err)
+    }
+
     /// Start a foreground workspace with no physical display or parent compositor.
     pub(crate) fn run_headless(
         config: &Config,
@@ -70,6 +104,7 @@ impl Compositor {
         let mut compositor = compositor.finish(size.width, size.height, 1.0, config)?;
         compositor.start_workspace()?;
         if let RuntimeDir::Named(lease) = &compositor.runtime {
+            State::listen_for_viewer(&compositor.event_loop, &lease.info)?;
             lease.publish()?;
         }
         headless::ready(&compositor.runtime, size, json)?;
@@ -81,8 +116,12 @@ impl Compositor {
         let mut event_loop = EventLoop::try_new().context("create compositor event loop")?;
         let display =
             smithay::reexports::wayland_server::Display::new().context("create Wayland display")?;
-        let private_socket = headless.then(|| runtime.wayland_socket());
-        let state = State::new(&mut event_loop, display, config, private_socket)?;
+        let role = if headless {
+            state::view::Role::Session(runtime.wayland_socket())
+        } else {
+            state::view::Role::Desktop
+        };
+        let state = State::new(&mut event_loop, display, config, role)?;
         Ok(Self {
             state,
             event_loop,
@@ -135,6 +174,7 @@ impl Compositor {
     /// sleeps until input, a reader wakeup or a specific deadline.
     fn dispatch(&mut self) -> Result<()> {
         let mut next = Some(Instant::now());
+        let mut detached = self.state.detached();
         while !self.state.stopped {
             let timeout = next.map(|due: Instant| due.saturating_duration_since(Instant::now()));
             self.event_loop
@@ -143,7 +183,12 @@ impl Compositor {
             if self.state.stopped {
                 break;
             }
-            if self.state.host.headless {
+            let was_detached = detached;
+            detached = self.state.detached();
+            if was_detached != detached {
+                next = None;
+            }
+            if detached {
                 let panes = self.state.poll_shell()?;
                 let events = self.state.publish_api_events();
                 next = panes.into_iter().chain(events).min();

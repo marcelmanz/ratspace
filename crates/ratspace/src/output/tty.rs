@@ -377,6 +377,7 @@ impl TtyOutput {
             .handle()
             .insert_source(notifier, move |event, _, state| match event {
                 SessionEvent::PauseSession => {
+                    state.host_focus(false);
                     libinput.suspend();
                     let mut backend = session_backend.borrow_mut();
                     backend.session_active = false;
@@ -404,6 +405,7 @@ impl TtyOutput {
                     backend.drm_output.reset_buffers();
                     backend.session_active = true;
                     drop(backend);
+                    state.host_focus(true);
                     Self::request_redraw(&redraw_handle, &redraw_backend);
                 }
             })

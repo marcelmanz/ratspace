@@ -53,15 +53,17 @@ fn virtual_output(
     output
 }
 
-/// Prefer the host display when one is set, even if a console is inherited.
-pub(crate) fn detect_tty() -> bool {
-    if [crate::config::WAYLAND_DISPLAY, "WAYLAND_SOCKET", "DISPLAY"]
+pub(crate) fn has_display() -> bool {
+    [crate::config::WAYLAND_DISPLAY, "WAYLAND_SOCKET", "DISPLAY"]
         .into_iter()
         .any(|key| env::var_os(key).is_some_and(|value| !value.is_empty()))
-    {
+}
+
+/// Prefer the host display when one is set, even if a console is inherited.
+pub(crate) fn detect_tty() -> bool {
+    if has_display() {
         return false;
     }
-
     // A shell may redirect any of the standard streams.
     [
         io::stdin().as_fd(),

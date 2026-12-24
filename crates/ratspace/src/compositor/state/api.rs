@@ -153,6 +153,12 @@ impl State {
         }
         match request.method.as_str() {
             "session.get" => Ok(json!(self.api.session)),
+            "session.detach" => {
+                if self.api.session.is_none() {
+                    return Err(RpcError::not_found("session"));
+                }
+                Ok(json!({"detached":self.detach_viewer()}))
+            }
             "session.stop" => {
                 let name = request.params["name"]
                     .as_str()
@@ -174,6 +180,7 @@ impl State {
                 {"method":"session.list", "description":"List local named sessions"},
                 {"method":"session.create", "description":"Start a new local session"},
                 {"method":"session.open", "description":"Start or reuse a local session"},
+                {"method":"session.detach", "description":"Disconnect the current local viewer"},
                 {"method":"session.stop", "description":"Stop this session by name"},
                 {"method":"session.get", "description":"Inspect this named session, if any"},
                 {"method":"workspace.snapshot", "description":"Read the workspace"},

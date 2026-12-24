@@ -208,6 +208,18 @@ impl State {
             ButtonState, Event, InputEvent, KeyboardKeyEvent, PointerButtonEvent,
         };
 
+        if self.viewer.is_some() {
+            if let InputEvent::Keyboard { event } = event {
+                return self.process_key(
+                    event.key_code(),
+                    event.state(),
+                    event.time() as u32,
+                    allow_vt_switch,
+                );
+            }
+            self.forward_pointer(event);
+            return None;
+        }
         if self.idle() && !matches!(&event, InputEvent::Keyboard { .. }) {
             return None;
         }
@@ -252,6 +264,9 @@ impl State {
     ) -> Option<u8> {
         use crossterm::event::KeyCode;
 
+        if self.viewer.is_some() {
+            return self.forward_key(key_code, key_state, time, allow_vt_switch);
+        }
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         // Defer focus changes until Smithay finishes dispatching the key event.
@@ -372,6 +387,18 @@ impl State {
                     vt_switch = Some(vt);
                     return FilterResult::Intercept(());
                 }
+                // Detach must also work on the empty-session splash and in modal tools.
+                if state.attachment.is_some()
+                    && let Some(key) = sym
+                        .raw_latin_sym_or_raw_current_sym()
+                        .and_then(compositor_input::crossterm_key)
+                    && state.multiplexer_bindings.keys.iter().any(|b| {
+                        b.action == MultiplexerAction::Detach && b.key == key && b.modifiers == held
+                    })
+                {
+                    binding_action = Some(MultiplexerAction::Detach);
+                    return FilterResult::Intercept(());
+                }
                 if state.splash.is_some() {
                     let key = sym
                         .raw_latin_sym_or_raw_current_sym()
@@ -410,7 +437,9 @@ impl State {
                     bindings
                         .chain(&state.terminal_bindings)
                         .find(|binding| {
-                            binding.key == binding_key && binding.modifiers == event.modifiers
+                            binding.action != MultiplexerAction::Detach
+                                && binding.key == binding_key
+                                && binding.modifiers == event.modifiers
                         })
                         .map(|binding| {
                             component = binding.component.clone();
@@ -464,7 +493,7 @@ impl State {
             },
         );
 
-        if self.splash.is_some() {
+        if self.splash.is_some() && binding_action.is_none() {
             match splash_key {
                 Some(KeyCode::Enter) if self.idle() => {
                     if let Err(error) = self.create_tab() {
@@ -493,6 +522,10 @@ impl State {
                 )
             );
         match binding_action {
+            Some(MultiplexerAction::Detach) => {
+                self.detach_viewer();
+                return None;
+            }
             Some(MultiplexerAction::Copy) => self.copy_selection(),
             Some(MultiplexerAction::Paste) => self.paste_selection(),
             Some(MultiplexerAction::ToggleSpace) => {

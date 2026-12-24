@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result};
 use crossterm::event::KeyModifiers;
 use rustc_hash::FxHashMap;
 use smithay::{
@@ -59,6 +59,7 @@ pub(super) mod space;
 mod space_input;
 mod terminal_pointer;
 mod touchpad;
+pub(in crate::compositor) mod view;
 mod windows;
 mod xdg_shell;
 
@@ -75,6 +76,10 @@ const WINDOW_FADE_DURATION: Duration = Duration::from_millis(200);
 /// Holds Wayland protocol state and the terminal panes shown on the output.
 pub(crate) struct State {
     pub(super) host: PaneHost,
+    viewer: Option<view::Viewer>,
+    attachment: Option<view::Attachment>,
+    pixman: Option<std::cell::RefCell<smithay::backend::renderer::pixman::PixmanRenderer>>,
+    bar_command: Vec<String>,
     /// Handle for publishing globals and managing connected clients.
     display_handle: DisplayHandle,
     pub(super) stopped: bool,
@@ -270,13 +275,19 @@ impl State {
             .as_ref()
             .map_or([0.0, 0.0, 0.0, 1.0], TerminalRenderer::background_rgba)
     }
+
     /// Builds the protocol state, client socket, and display event source.
     pub(super) fn new(
         event_loop: &mut EventLoop<'static, Self>,
         display: Display<Self>,
         config: &Config,
-        private_socket: Option<std::path::PathBuf>,
+        role: view::Role,
     ) -> Result<Self> {
+        let (private_socket, viewer) = match role {
+            view::Role::Desktop => (None, None),
+            view::Role::Session(path) => (Some(path), None),
+            view::Role::Viewer(viewer) => (None, Some(viewer)),
+        };
         let headless = private_socket.is_some();
         let bindings = &config.bindings;
         let terminal_bindings = compositor_input::terminal_bindings(bindings.terminal.as_ref())
@@ -298,61 +309,11 @@ impl State {
             "component shortcuts belong in multiplexer or space bindings"
         );
         let pane_style = PaneStyle::new(&config.compositor.style)?;
-        let bar_command: &[String] = if headless { &[] } else { &config.bar.command };
-        let status_provider = match status::Provider::spawn(bar_command) {
-            Ok(Some((provider, channel))) => {
-                event_loop
-                    .handle()
-                    .insert_source(channel, |event, _, state| match event {
-                        smithay::reexports::calloop::channel::Event::Msg(
-                            status::Event::Header(clicks),
-                        ) => {
-                            if let Some(provider) = &mut state.status_provider {
-                                provider.enable_clicks(clicks);
-                            }
-                        }
-                        smithay::reexports::calloop::channel::Event::Msg(
-                            status::Event::Blocks(blocks),
-                        ) => {
-                            if state.status_blocks != blocks {
-                                if blocks.is_empty() {
-                                    state.status_ready_at = None;
-                                } else if state.status_blocks.is_empty() {
-                                    state.status_ready_at = Some(Instant::now());
-                                }
-                                state.status_blocks = blocks;
-                                if state.bar_status_requested() {
-                                    if let Err(error) = state.redraw_terminal() {
-                                        state.stop_with_error(error);
-                                    }
-                                    state.request_redraw();
-                                }
-                            }
-                        }
-                        smithay::reexports::calloop::channel::Event::Msg(status::Event::End(
-                            error,
-                        )) => {
-                            eprintln!("ratspace: {error}");
-                            state.status_provider = None;
-                            state.status_blocks.clear();
-                            state.status_ready_at = None;
-                            if state.bar_status_requested() {
-                                if let Err(error) = state.redraw_terminal() {
-                                    state.stop_with_error(error);
-                                }
-                                state.request_redraw();
-                            }
-                        }
-                        smithay::reexports::calloop::channel::Event::Closed => {}
-                    })
-                    .map_err(|error| anyhow!("watch status command: {error:?}"))?;
-                Some(provider)
-            }
-            Ok(None) => None,
-            Err(error) => {
-                eprintln!("ratspace: {error:#}");
-                None
-            }
+        let status_provider = if headless || viewer.is_some() {
+            None
+        } else {
+            Self::start_status(&event_loop.handle(), &config.bar.command)?
+                .map(|(provider, _)| provider)
         };
         let display_handle = display.handle();
         let compositor_state = CompositorState::new::<Self>(&display_handle);
@@ -375,32 +336,37 @@ impl State {
         .context("create Wayland keyboard")?;
         seat.add_pointer();
 
-        let listener = match &private_socket {
-            Some(path) => ListeningSocket::bind_absolute(path.clone()),
-            None => ListeningSocket::bind_auto("wayland", 1..33),
-        }
-        .context("create Wayland listening socket")?;
-        let socket_name = match private_socket {
-            Some(path) => path.into_os_string(),
-            None => listener
-                .socket_name()
-                .context("missing Wayland display name")?
-                .to_owned(),
+        let socket_name = if viewer.is_some() {
+            Default::default()
+        } else {
+            let listener = match &private_socket {
+                Some(path) => ListeningSocket::bind_absolute(path.clone()),
+                None => ListeningSocket::bind_auto("wayland", 1..33),
+            }
+            .context("create Wayland listening socket")?;
+            let socket_name = match private_socket {
+                Some(path) => path.into_os_string(),
+                None => listener
+                    .socket_name()
+                    .context("missing Wayland display name")?
+                    .to_owned(),
+            };
+            event_loop
+                .handle()
+                .insert_source(
+                    Generic::new(listener, Interest::READ, Mode::Level),
+                    |_, listener, state| {
+                        while let Some(stream) = listener.accept()? {
+                            state
+                                .display_handle
+                                .insert_client(stream, Arc::new(ClientState::default()))?;
+                        }
+                        Ok(PostAction::Continue)
+                    },
+                )
+                .context("register Wayland listener")?;
+            socket_name
         };
-        event_loop
-            .handle()
-            .insert_source(
-                Generic::new(listener, Interest::READ, Mode::Level),
-                |_, listener, state| {
-                    while let Some(stream) = listener.accept()? {
-                        state
-                            .display_handle
-                            .insert_client(stream, Arc::new(ClientState::default()))?;
-                    }
-                    Ok(PostAction::Continue)
-                },
-            )
-            .context("register Wayland listener")?;
         event_loop
             .handle()
             .insert_source(
@@ -492,6 +458,10 @@ impl State {
             notice: None,
             bar_position: config.bar.position,
             status_provider,
+            bar_command: config.bar.command.clone(),
+            attachment: None,
+            viewer,
+            pixman: None,
             status_blocks: Vec::new(),
             status_ready_at: None,
             pane_style,
@@ -522,6 +492,9 @@ impl State {
         scale_factor: f64,
     ) -> Result<()> {
         self.output_size = (width.max(1), height.max(1));
+        if let Some(viewer) = &self.viewer {
+            viewer.resize(self.output_size, scale_factor)?;
+        }
         if self.software_cursor && self.pointer_location.is_none() {
             self.pointer_location = Some((
                 f64::from(width.max(1)) / 2.0 / scale_factor,
@@ -636,7 +609,9 @@ impl State {
         &self,
     ) -> Option<((f64, f64), smithay::input::pointer::CursorImageStatus)> {
         let location = self.pointer_location?;
-        let image = if self.space_resize_cursor() {
+        let image = if self.viewer.is_some() {
+            self.cursor_image.clone()
+        } else if self.space_resize_cursor() {
             smithay::input::pointer::CursorImageStatus::Named(
                 smithay::input::pointer::CursorIcon::NwseResize,
             )
@@ -669,6 +644,9 @@ impl State {
 
     /// Returns the terminal's Smithay memory buffer when terminal rendering is ready.
     pub(crate) fn terminal_pixels(&self) -> Option<&MemoryRenderBuffer> {
+        if let Some(viewer) = &self.viewer {
+            return viewer.frame.as_ref().map(|frame| &frame.pixels);
+        }
         self.terminal_renderer
             .as_ref()
             .map(TerminalRenderer::pixels)
@@ -676,7 +654,7 @@ impl State {
 
     /// Start the splash after the shell is ready, without delaying its startup.
     pub(in crate::compositor) fn start_splash(&mut self) -> Result<()> {
-        if self.host.headless {
+        if self.detached() {
             return Ok(());
         }
         self.terminal_renderer
@@ -699,7 +677,7 @@ impl State {
     }
 
     fn idle(&self) -> bool {
-        if self.host.headless {
+        if self.detached() {
             return self
                 .multiplexer
                 .as_ref()
@@ -790,6 +768,9 @@ impl State {
 
     /// Pixel area occupied by the terminal grid before mapping it to the output.
     pub(crate) fn terminal_source_size(&self) -> (f64, f64) {
+        if let Some(frame) = self.viewer.as_ref().and_then(|v| v.frame.as_ref()) {
+            return (f64::from(frame.size.0), f64::from(frame.size.1));
+        }
         if self.space.visible {
             return (f64::from(self.output_size.0), f64::from(self.output_size.1));
         }

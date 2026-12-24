@@ -13,10 +13,12 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     io::{self, IoSlice, IoSliceMut},
     mem::MaybeUninit,
+    os::unix::fs::PermissionsExt,
     os::{
         fd::{BorrowedFd, OwnedFd},
         unix::net::UnixStream,
     },
+    path::PathBuf,
     time::Duration,
 };
 
@@ -56,17 +58,21 @@ fn socket() -> io::Result<OwnedFd> {
     )?)
 }
 
-fn address(info: &Info) -> io::Result<SocketAddrUnix> {
-    let name = info.socket.file_name().unwrap().to_string_lossy();
-    Ok(SocketAddrUnix::new(
-        info.socket.with_file_name(name.replacen("api-", "ui-", 1)),
-    )?)
+fn path(info: &Info) -> io::Result<PathBuf> {
+    let id = info
+        .socket
+        .file_name()
+        .and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix("api-"))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    Ok(info.socket.with_file_name(format!("ui-{id}")))
 }
 
 pub fn listen(info: &Info) -> Result<OwnedFd> {
     let listener = socket()?;
-    let addr = address(info)?;
-    net::bind(&listener, &addr)?;
+    let path = path(info)?;
+    net::bind(&listener, &SocketAddrUnix::new(&path)?)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
     rustix::io::ioctl_fionbio(&listener, true)?;
     net::listen(&listener, 8)?;
     Ok(listener)
@@ -74,7 +80,8 @@ pub fn listen(info: &Info) -> Result<OwnedFd> {
 
 pub fn connect(info: &Info) -> Result<UnixStream> {
     let fd = socket()?;
-    net::connect(&fd, &address(info)?).context("connect to session viewer socket")?;
+    net::connect(&fd, &SocketAddrUnix::new(path(info)?)?)
+        .context("connect to session viewer socket")?;
     let socket = UnixStream::from(fd);
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     match receive(&socket)?.0 {

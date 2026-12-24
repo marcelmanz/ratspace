@@ -2,7 +2,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::State;
+use super::{State, status};
+use anyhow::{Result, anyhow};
+use smithay::reexports::calloop::{LoopHandle, RegistrationToken, channel::Event};
 
 const FADE_IN: Duration = Duration::from_millis(180);
 const FADE_OUT: Duration = Duration::from_millis(200);
@@ -56,6 +58,60 @@ pub(super) struct BarAnimation {
 }
 
 impl State {
+    pub(super) fn start_status(
+        handle: &LoopHandle<'static, Self>,
+        bar_command: &[String],
+    ) -> Result<Option<(status::Provider, RegistrationToken)>> {
+        Ok(match status::Provider::spawn(bar_command) {
+            Ok(Some((provider, channel))) => {
+                let token = handle
+                    .insert_source(channel, |event, _, state| match event {
+                        Event::Msg(status::Event::Header(clicks)) => {
+                            if let Some(provider) = &mut state.status_provider {
+                                provider.enable_clicks(clicks);
+                            }
+                        }
+                        Event::Msg(status::Event::Blocks(blocks)) => {
+                            if state.status_blocks != blocks {
+                                if blocks.is_empty() {
+                                    state.status_ready_at = None;
+                                } else if state.status_blocks.is_empty() {
+                                    state.status_ready_at = Some(Instant::now());
+                                }
+                                state.status_blocks = blocks;
+                                if state.bar_status_requested() {
+                                    if let Err(error) = state.redraw_terminal() {
+                                        state.stop_with_error(error);
+                                    }
+                                    state.request_redraw();
+                                }
+                            }
+                        }
+                        Event::Msg(status::Event::End(error)) => {
+                            eprintln!("ratspace: {error}");
+                            state.status_provider = None;
+                            state.status_blocks.clear();
+                            state.status_ready_at = None;
+                            if state.bar_status_requested() {
+                                if let Err(error) = state.redraw_terminal() {
+                                    state.stop_with_error(error);
+                                }
+                                state.request_redraw();
+                            }
+                        }
+                        Event::Closed => {}
+                    })
+                    .map_err(|error| anyhow!("watch status command: {error:?}"))?;
+                Some((provider, token))
+            }
+            Ok(None) => None,
+            Err(error) => {
+                eprintln!("ratspace: {error:#}");
+                None
+            }
+        })
+    }
+
     pub(super) fn bar_opacities_at(&self, now: Instant) -> (f32, f32) {
         let tabs = self
             .bar_animation

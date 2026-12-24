@@ -21,7 +21,7 @@ fn tab_offsets(width: i32, direction: isize, progress: f64) -> (i32, i32) {
 
 impl State {
     pub(super) fn begin_window_fade(&mut self, surface: WlSurface, pane: PaneId, to: f32) {
-        if self.host.headless {
+        if self.detached() {
             return;
         }
         let from = self
@@ -43,7 +43,7 @@ impl State {
 
     /// Captures current pane rectangles before a split, tab, or layout change.
     pub(super) fn begin_pane_animation(&mut self) {
-        if self.host.headless {
+        if self.detached() {
             return;
         }
         self.pending_pane_geometry = Some(self.pane_arrangement().into_iter().collect());
@@ -51,7 +51,7 @@ impl State {
 
     /// Builds short eased rectangle transitions from the captured to target layout.
     pub(super) fn finish_pane_animation(&mut self) {
-        if self.host.headless || self.multiplexer.is_none() {
+        if self.detached() || self.multiplexer.is_none() {
             return;
         }
         if self.space.visible {
@@ -84,7 +84,7 @@ impl State {
 
     /// Capture the outgoing workspace before changing tabs.
     pub(super) fn capture_tab_transition(&mut self) {
-        self.tab_transition = if self.host.headless || self.space.visible {
+        self.tab_transition = if self.detached() || self.space.visible {
             None
         } else {
             self.terminal_renderer
