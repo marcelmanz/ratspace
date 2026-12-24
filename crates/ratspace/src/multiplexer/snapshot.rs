@@ -1,7 +1,7 @@
 //! Durable layout and launch data. Live PTYs, buffers and process IDs never go on disk.
 mod validate;
 
-use std::{fs, path::PathBuf};
+use std::{collections::BTreeMap, fs, path::PathBuf};
 
 use anyhow::{Context, Result};
 use ratspace_component::workspace::Scope;
@@ -141,8 +141,7 @@ impl Layout {
             .chain(self.tabs.iter().map(|t| t.id.0))
             .max()
             .context("missing panes")?;
-        let mut panes = Vec::new();
-        panes.resize_with(last + 1, || None);
+        let mut panes = BTreeMap::new();
         for saved in self.panes {
             let id = saved.id;
             let cwd = saved.cwd.filter(|p| p.is_absolute() && p.is_dir());
@@ -172,10 +171,11 @@ impl Layout {
                 Pane::spawn(cols, rows, host, id, Some(&spec))?
             };
             pane.font_scale = saved.font_scale;
-            panes[id.0] = Some(pane);
+            panes.insert(id, pane);
         }
         Ok(Multiplexer {
             panes,
+            next_id: PaneId(last + 1),
             tabs: self.tabs,
             active_tab: self.active_tab,
         })

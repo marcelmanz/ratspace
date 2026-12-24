@@ -76,6 +76,10 @@ enum Node {
 }
 
 impl PaneLayout {
+    pub(super) fn is_empty(&self) -> bool {
+        self.root.is_none()
+    }
+
     pub(super) fn valid_ratios(&self) -> bool {
         fn valid(node: &Node) -> bool {
             match node {

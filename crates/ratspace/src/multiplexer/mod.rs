@@ -9,6 +9,8 @@ mod movement;
 mod pane;
 pub(crate) mod snapshot;
 
+use std::collections::BTreeMap;
+
 use ratatui::layout::Rect;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Deserialize;
@@ -139,7 +141,9 @@ impl PaneId {
 /// Owns panes and assigns each one a terminal-cell area.
 pub(crate) struct Multiplexer {
     /// Shell processes and terminal state indexed by stable pane ID.
-    panes: Vec<Option<Pane>>,
+    panes: BTreeMap<PaneId, Pane>,
+    /// Never reuse an ID while a client may still refer to a closed pane.
+    next_id: PaneId,
     /// Independent pane layout and focus state for each tab.
     tabs: Vec<Tab>,
     /// Tab receiving keyboard input and displayed on the output.
@@ -213,7 +217,8 @@ impl Multiplexer {
     pub(crate) fn new(pane: Pane) -> Self {
         let first_pane = PaneId::first();
         Self {
-            panes: vec![Some(pane)],
+            panes: BTreeMap::from([(first_pane, pane)]),
+            next_id: PaneId(1),
             tabs: vec![Tab::new(first_pane, 1)],
             active_tab: 0,
         }
@@ -236,7 +241,7 @@ impl Multiplexer {
 
     /// Returns a pane by its stable identifier.
     pub(crate) fn pane(&self, id: PaneId) -> Option<&Pane> {
-        self.panes.get(id.0)?.as_ref()
+        self.panes.get(&id)
     }
 
     /// Store only the latest output and wake linked components without cloning their frames.
@@ -245,7 +250,7 @@ impl Multiplexer {
             return;
         };
         source.output = data;
-        for pane in self.panes.iter_mut().flatten() {
+        for pane in self.panes.values_mut() {
             if pane.sources.contains(&id) {
                 pane.invalidate();
             }
@@ -254,31 +259,33 @@ impl Multiplexer {
 
     /// Returns a pane mutably by its stable identifier.
     pub(crate) fn pane_mut(&mut self, id: PaneId) -> Option<&mut Pane> {
-        self.panes.get_mut(id.0)?.as_mut()
+        self.panes.get_mut(&id)
     }
 
     /// Returns live panes with their stable identifiers in creation order.
     pub(crate) fn panes(&self) -> impl Iterator<Item = (PaneId, &Pane)> {
-        self.panes
-            .iter()
-            .enumerate()
-            .filter_map(|(index, pane)| Some((PaneId(index), pane.as_ref()?)))
+        self.panes.iter().map(|(&id, pane)| (id, pane))
     }
 
     pub(crate) fn into_panes(self) -> impl Iterator<Item = Pane> {
-        self.panes.into_iter().flatten()
+        self.panes.into_values()
     }
 
     pub(crate) fn panes_mut(&mut self) -> impl Iterator<Item = &mut Pane> {
-        self.panes.iter_mut().flatten()
+        self.panes.values_mut()
     }
 
     pub(crate) fn pane_ids(&self) -> impl Iterator<Item = PaneId> + '_ {
-        self.panes().map(|(id, _)| id)
+        self.panes.keys().copied()
     }
 
     pub(crate) fn next_pane_id(&self) -> PaneId {
-        PaneId(self.panes.len())
+        self.next_id
+    }
+
+    fn insert_pane(&mut self, pane: Pane) {
+        self.panes.insert(self.next_id, pane);
+        self.next_id.0 += 1;
     }
 
     pub(crate) fn tab_info(&self) -> impl Iterator<Item = TabInfo<'_>> {
@@ -471,7 +478,7 @@ impl Multiplexer {
 
     pub(crate) fn add_named_tab(&mut self, pane: Pane, number: usize) -> PaneId {
         let pane_id = self.next_pane_id();
-        self.panes.push(Some(pane));
+        self.insert_pane(pane);
         let position = self
             .tabs
             .iter()
@@ -642,7 +649,7 @@ impl Multiplexer {
             // Rebuild from the primary layout so its new sibling is visible.
             tab.resized_layout = None;
         }
-        self.panes.push(Some(pane));
+        self.insert_pane(pane);
         self.active_tab_mut().active_pane = new_id;
         Some(new_id)
     }
@@ -662,8 +669,11 @@ impl Multiplexer {
         if !self.tabs[tab_index].layout.remove(id) {
             return None;
         }
-        if let Some(layout) = &mut self.tabs[tab_index].resized_layout {
-            layout.remove(id);
+        if let Some(layout) = &mut self.tabs[tab_index].resized_layout
+            && layout.remove(id)
+            && layout.is_empty()
+        {
+            self.tabs[tab_index].resized_layout = None;
         }
         self.tabs[tab_index].floating.remove(&id);
         self.tabs[tab_index].floating_positions.remove(&id);
@@ -692,7 +702,7 @@ impl Multiplexer {
             (was_active && !self.active_tab().layout.pane_ids().is_empty())
                 .then(|| self.active_pane_id())
         });
-        let pane = self.panes.get_mut(id.0)?.take()?;
+        let pane = self.panes.remove(&id)?;
         Some((pane, replacement))
     }
 
@@ -740,12 +750,12 @@ impl Multiplexer {
 
     /// Returns whether every pane's shell has exited.
     pub(crate) fn all_panes_closed(&self) -> bool {
-        self.panes.iter().flatten().all(|pane| !pane.is_open())
+        self.panes.values().all(|pane| !pane.is_open())
     }
 
     /// Waits for every shell and joins its PTY reader thread.
     pub(crate) fn wait(&mut self) -> anyhow::Result<()> {
-        for pane in self.panes.iter_mut().flatten() {
+        for pane in self.panes.values_mut() {
             pane.wait()?;
         }
         Ok(())

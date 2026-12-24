@@ -3,6 +3,9 @@ use super::{Builtin, Layout, Scope};
 use anyhow::{Context, Result, ensure};
 use rustc_hash::{FxHashMap, FxHashSet};
 
+// IDs are stable, sparse counters. Leave headroom for new panes and one-based API IDs.
+const MAX_ID: usize = usize::MAX / 2;
+
 impl Layout {
     /// Check all references and allocation bounds before launching any children.
     pub(crate) fn validate(&self) -> Result<()> {
@@ -16,7 +19,7 @@ impl Layout {
         let mut numbers = FxHashSet::default();
         for tab in &self.tabs {
             ensure!(
-                tab.id.0 < 65536
+                tab.id.0 <= MAX_ID
                     && tabs.insert(tab.id)
                     && tab.name.parse::<usize>().is_ok_and(|n| n > 0)
                     && numbers.insert(&tab.name),
@@ -64,7 +67,7 @@ impl Layout {
                 );
             }
             ensure!(
-                pane.id.0 < 65536 && (0.01..=16.).contains(&pane.font_scale),
+                pane.id.0 <= MAX_ID && (0.01..=16.).contains(&pane.font_scale),
                 "invalid pane"
             );
             if let Some(args) = &pane.resume {

@@ -92,7 +92,8 @@ mod tests {
         assert!(tab.layout.split(PaneId(0), PaneId(1), LeftRight));
         assert!(tab.layout.split(PaneId(1), PaneId(2), TopBottom));
         Multiplexer {
-            panes: Vec::new(),
+            panes: Default::default(),
+            next_id: PaneId(3),
             tabs: vec![tab],
             active_tab: 0,
         }

@@ -346,3 +346,26 @@ fn a_cycle_in_saved_component_links_cannot_start_the_host() {
     home.fails(&["open", "work"]);
     assert_eq!(home.run(&["session", "list"]), json!([]));
 }
+
+#[test]
+fn restoring_sparse_ids_keeps_new_panes_in_creation_order() {
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    home.run(&["session", "stop", "work"]);
+    let path = home.checkpoint();
+    let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let layout = &mut data["layout"];
+    layout["panes"][0]["id"] = json!(1_000_000);
+    let tab = &mut layout["tabs"][0];
+    tab["active_pane"] = json!(1_000_000);
+    tab["layout"]["root"]["Pane"] = json!(1_000_000);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    home.run(&["open", "work"]);
+    assert_eq!(
+        home.run(&["run", "--", "sleep", "60"])["id"],
+        "pane-1000002"
+    );
+    let panes = home.run(&["pane", "list"]);
+    assert_eq!(panes[0]["id"], "pane-1000001");
+    assert_eq!(panes[1]["id"], "pane-1000002");
+}
