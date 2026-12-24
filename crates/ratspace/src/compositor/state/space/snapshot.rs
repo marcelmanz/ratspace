@@ -3,15 +3,37 @@ use super::{State, Target, spaced_tabs};
 use crate::session::store::{Placement, Space};
 use anyhow::Result;
 use ratatui::layout::Rect;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 impl State {
     pub(in crate::compositor::state) fn save_space(&self, font: f32) -> Space {
         let space = &self.space;
         if !space.visible || matches!(space.transition, Some((_, true))) {
+            // Apply the same invalidation as entering Space. Otherwise a split
+            // made while tiled can overlap the last saved full-width terminal.
+            let (cols, rows) = if space.visible {
+                space.layout_size
+            } else {
+                self.terminal_size()
+            };
+            let mut valid = FxHashSet::default();
+            if !space.saved.is_empty()
+                && let Some(mux) = &self.multiplexer
+            {
+                for (index, panes) in spaced_tabs(mux.space_tabs(Rect::new(0, 0, cols, rows))) {
+                    if space
+                        .saved_layout
+                        .get(index)
+                        .is_some_and(|(tab, old)| *tab == index && *old == panes)
+                    {
+                        valid.extend(panes.into_iter().map(|(id, _)| id));
+                    }
+                }
+            }
             let mut panes = space
                 .saved
                 .iter()
+                .filter(|(id, _)| valid.contains(*id))
                 .map(|(&id, &(x, y, w, h))| Placement {
                     id,
                     position: (x, y),

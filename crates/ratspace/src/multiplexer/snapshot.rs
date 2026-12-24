@@ -1,7 +1,9 @@
 //! Durable layout and launch data. Live PTYs, buffers and process IDs never go on disk.
+mod validate;
+
 use std::{fs, path::PathBuf};
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result};
 use ratspace_component::workspace::Scope;
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
@@ -129,83 +131,6 @@ impl Layout {
                     .filter(|p| p.is_absolute() && p.to_str().is_some() && p.is_dir())
             });
         }
-    }
-
-    /// Check all references and allocation bounds before launching any children.
-    pub(crate) fn validate(&self) -> Result<()> {
-        ensure!(
-            self.active_tab < self.tabs.len() && (1..=512).contains(&self.panes.len()),
-            "invalid desktop size"
-        );
-        let ids = self.panes.iter().map(|p| p.id).collect::<FxHashSet<_>>();
-        let mut seen = FxHashSet::default();
-        let mut tabs = FxHashSet::default();
-        let mut numbers = FxHashSet::default();
-        for tab in &self.tabs {
-            ensure!(
-                tab.id.0 < 65536
-                    && tabs.insert(tab.id)
-                    && tab.name.parse::<usize>().is_ok_and(|n| n > 0)
-                    && numbers.insert(&tab.name),
-                "invalid tab"
-            );
-            let members = tab.layout.pane_ids();
-            ensure!(
-                tab.layout.valid_ratios()
-                    && (0.0..=1.0).contains(&tab.scrolling_width)
-                    && members.contains(&tab.active_pane)
-                    && members
-                        .iter()
-                        .all(|id| ids.contains(id) && seen.insert(*id))
-                    && tab.floating.iter().all(|id| members.contains(id)),
-                "invalid tab layout"
-            );
-            if let Some(layout) = &tab.resized_layout {
-                let resized = layout.pane_ids();
-                let unique = resized.iter().collect::<FxHashSet<_>>();
-                ensure!(
-                    layout.valid_ratios()
-                        && resized.len() == unique.len()
-                        && resized.iter().all(|id| members.contains(id))
-                        && members
-                            .iter()
-                            .all(|id| tab.floating.contains(id) || unique.contains(id)),
-                    "invalid resized layout"
-                );
-            }
-        }
-        ensure!(
-            seen.len() == self.panes.len(),
-            "unassigned or duplicate pane"
-        );
-        for pane in &self.panes {
-            ensure!(
-                pane.id.0 < 65536 && (0.01..=16.).contains(&pane.font_scale),
-                "invalid pane"
-            );
-            if let Some(args) = &pane.resume {
-                ensure!(
-                    pane.component.is_none()
-                        && args.first().is_some_and(|s| !s.is_empty())
-                        && args.iter().all(|arg| !arg.contains('\0'))
-                        && args.iter().map(|arg| arg.len() + 1).sum::<usize>() <= 65536,
-                    "invalid saved command"
-                );
-            }
-            if let Some(c) = &pane.component {
-                ensure!(
-                    (Builtin::recognizes(&c.name)
-                        || (std::path::Path::new(&c.name).is_absolute()
-                            && !c.name.chars().any(char::is_control)))
-                        && (c.scope == Scope::Workspace || !c.sources.is_empty())
-                        && c.sources
-                            .iter()
-                            .all(|id| *id != pane.id && ids.contains(id)),
-                    "invalid component or source"
-                );
-            }
-        }
-        Ok(())
     }
 
     pub(crate) fn restore(self, host: &PaneHost, (cols, rows): (u16, u16)) -> Result<Multiplexer> {

@@ -164,12 +164,14 @@ fn write(path: &Path, mut desktop: Desktop, previous: &mut Vec<u8>) -> Result<()
     if let Some(layout) = &mut desktop.layout {
         layout.resolve();
     }
-    desktop.validate()?;
     let bytes = serde_json::to_vec(&desktop)?;
     ensure!(bytes.len() as u64 <= LIMIT, "checkpoint too large");
     if *previous == bytes && path.exists() {
         return Ok(());
     }
+    // Never replace a good checkpoint with one our reader cannot decode (e.g.
+    // a deeply nested layout beyond the JSON reader's recursion limit).
+    serde_json::from_slice::<Desktop>(&bytes)?.validate()?;
     let dir = path.parent().context("missing checkpoint directory")?;
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
     temp.write_all(&bytes)?;

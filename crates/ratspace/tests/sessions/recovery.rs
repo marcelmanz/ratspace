@@ -280,3 +280,69 @@ fn external_component_requires_approval_and_reuses_its_connections() {
     assert_eq!(restored["source_panes"], json!(["pane-1"]));
     assert_eq!(restored["component"], json!(script));
 }
+
+#[test]
+fn unchanged_checkpoints_are_not_rewritten_and_two_hosts_cannot_save_the_same_name() {
+    use std::os::unix::fs::MetadataExt;
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    home.run(&["session", "save", "work"]);
+    let file = std::fs::File::open(home.checkpoint()).unwrap();
+    home.run(&["session", "save", "work"]);
+    assert_eq!(
+        file.metadata().unwrap().ino(),
+        home.checkpoint().metadata().unwrap().ino()
+    );
+    let other = home.0.path().join("other-login");
+    fs::create_dir(&other).unwrap();
+    for args in [&["open", "work"][..], &["session", "forget", "work"]] {
+        assert!(
+            !home
+                .command(args)
+                .env("XDG_RUNTIME_DIR", &other)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+    }
+    home.run(&["session", "stop", "work"]);
+    assert_eq!(
+        file.metadata().unwrap().ino(),
+        home.checkpoint().metadata().unwrap().ino()
+    );
+}
+
+#[test]
+fn tiled_split_invalidates_old_space_positions_even_across_a_restart() {
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    home.run(&["mode", "space"]);
+    home.run(&["mode", "multiplexer"]);
+    home.run(&["component", "run", "activity", "--pane", "pane-1"]);
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    home.run(&["mode", "space"]);
+    let panes = home.run(&["pane", "list"]);
+    let a = &panes[0]["space"];
+    let b = &panes[1]["space"];
+    assert!(
+        a["x"].as_f64().unwrap() + a["width"].as_f64().unwrap() <= b["x"].as_f64().unwrap(),
+        "{panes}"
+    );
+}
+
+#[test]
+fn a_cycle_in_saved_component_links_cannot_start_the_host() {
+    let home = Home::new();
+    home.run(&["open", "work"]);
+    home.run(&["component", "run", "explorer", "--pane", "pane-1"]);
+    home.run(&["component", "run", "preview", "--pane", "pane-2"]);
+    home.run(&["session", "stop", "work"]);
+    let path = home.checkpoint();
+    let mut data: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    data["layout"]["panes"][1]["component"]["sources"] = json!([2]);
+    fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    home.fails(&["open", "work"]);
+    assert_eq!(home.run(&["session", "list"]), json!([]));
+}
