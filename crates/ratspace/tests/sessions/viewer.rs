@@ -373,3 +373,28 @@ fn disconnected_viewer_does_not_leave_the_desktop_in_resize_mode() {
     home.run(&["mode", "space"]);
     assert_eq!(home.run(&["pane", "list"])[0]["focused"], true);
 }
+
+#[test]
+fn restored_space_keeps_the_grid_after_a_global_font_change() {
+    let home = Home::new();
+    let info = home.run(&["open", "work", "--size", "800x480"]);
+    home.run(&["component", "run", "explorer", "--pane", "pane-1"]);
+    home.run(&["mode", "space"]);
+    let peer = Viewer::attach(&info);
+    let dimensions = || {
+        let v = home.run(&["component", "inspect", "pane-2"]);
+        (v["cols"].as_u64().unwrap(), v["rows"].as_u64().unwrap())
+    };
+    let initial = dimensions();
+    peer.key(64, true);
+    peer.key(50, true); // Shift
+    peer.key(21, true); // =
+    peer.key(21, false);
+    peer.key(50, false);
+    peer.key(64, false);
+    until(|| dimensions() != initial);
+    let changed = dimensions();
+    home.run(&["session", "stop", "work"]);
+    home.run(&["open", "work"]);
+    assert_eq!(dimensions(), changed);
+}

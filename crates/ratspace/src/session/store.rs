@@ -33,6 +33,9 @@ pub(crate) struct Desktop {
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Space {
     pub visible: bool,
+    /// Space keeps its world grid fixed when all pane fonts change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grid_font: Option<f32>,
     pub camera: Option<((f64, f64), f32)>,
     pub panes: Vec<Placement>,
 }
@@ -68,6 +71,12 @@ impl Desktop {
             layout.validate()?;
         }
         let bounded = |(x, y): (f64, f64)| x.abs() < 1e10 && y.abs() < 1e10;
+        if let Some(font) = self.space.grid_font {
+            ensure!(
+                self.space.visible && (1.0..=256.).contains(&font),
+                "invalid Space grid font"
+            );
+        }
         if let Some((position, zoom)) = self.space.camera {
             ensure!(
                 bounded(position) && (0.01..=256.).contains(&zoom),

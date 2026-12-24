@@ -43,6 +43,7 @@ impl State {
             panes.sort_unstable_by_key(|p| p.id);
             return Space {
                 visible: false,
+                grid_font: None,
                 camera: space.saved_camera,
                 panes,
             };
@@ -68,12 +69,18 @@ impl State {
             .collect();
         Space {
             visible: true,
+            grid_font: (space.entry_font_size != space.mux_font_size)
+                .then_some(space.entry_font_size),
             camera: Some((center, font)),
             panes,
         }
     }
 
-    pub(in crate::compositor::state) fn restore_space(&mut self, saved: Space) -> Result<()> {
+    pub(in crate::compositor::state) fn restore_space(
+        &mut self,
+        saved: Space,
+        mux_font: f32,
+    ) -> Result<()> {
         let (cols, rows) = self.terminal_size();
         let Some(mux) = &self.multiplexer else {
             return Ok(());
@@ -91,6 +98,7 @@ impl State {
         }
         if saved.visible {
             self.toggle_space(false)?;
+            self.space.mux_font_size = mux_font;
             self.space.items.sort_by_key(|item| match &item.target {
                 Target::Terminal(id) => order.get(id).copied(),
                 Target::App(_) => None,
