@@ -3,9 +3,46 @@ use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
 
 use crate::{
-    config::{LeaderBindings, MultiplexerBinding},
+    config::{BindingsConfig, LeaderBindings, MultiplexerBinding},
     multiplexer::MultiplexerAction,
 };
+
+/// Resolve every mode together so an invalid shortcut cannot partially replace the live set.
+pub(super) struct Bindings {
+    pub(super) terminal: Vec<KeyBinding>,
+    pub(super) multiplexer: ModeBindings,
+    pub(super) space: ModeBindings,
+    pub(super) resize: ModeBindings,
+    pub(super) movement: ModeBindings,
+}
+
+impl Bindings {
+    pub(super) fn resolve(bindings: &BindingsConfig) -> Result<Self> {
+        let terminal =
+            terminal_bindings(bindings.terminal.as_ref()).context("load terminal key bindings")?;
+        let multiplexer = ModeBindings::resolve(&bindings.multiplexer)
+            .context("load multiplexer key bindings")?;
+        let space = ModeBindings::resolve(&bindings.space).context("load space key bindings")?;
+        let resize = ModeBindings::resolve(&bindings.resize).context("load resize key bindings")?;
+        let movement =
+            ModeBindings::resolve(&bindings.movement).context("load move key bindings")?;
+        anyhow::ensure!(
+            !resize
+                .keys
+                .iter()
+                .chain(&movement.keys)
+                .any(|b| b.component.is_some()),
+            "component shortcuts belong in multiplexer or space bindings"
+        );
+        Ok(Self {
+            terminal,
+            multiplexer,
+            space,
+            resize,
+            movement,
+        })
+    }
+}
 
 /// A validated multiplexer key binding ready for input matching.
 pub(super) struct KeyBinding {
@@ -140,14 +177,11 @@ impl PaneMode {
         };
         // Mode toggles stay available, but ordinary shortcuts like Leader+H
         // must not steal direction keys while the leader is held.
-        if let Some(binding) = bindings.find(|b| b.key == key && b.modifiers == modifiers)
-            && matches!(binding.action, MoveMode | ResizeMode)
-        {
-            return Some(if binding.action == toggle {
-                exit
-            } else {
-                binding.action
-            });
+        let shortcut = bindings
+            .find(|b| b.key == key && b.modifiers == modifiers)
+            .map(|b| b.action);
+        if let Some(action @ (MoveMode | ResizeMode)) = shortcut {
+            return Some(if action == toggle { exit } else { action });
         }
         modal
             .keys
@@ -159,6 +193,7 @@ impl PaneMode {
             })
             .map(|binding| binding.action)
             .or_else(|| (key == KeyCode::Esc).then_some(exit))
+            .or_else(|| shortcut.filter(|a| self == Self::Move && a.move_to_tab_number().is_some()))
     }
 }
 
@@ -228,18 +263,19 @@ pub(super) fn crossterm_key(sym: Keysym) -> Option<KeyCode> {
     Some(match raw {
         keysyms::KEY_BackSpace => KeyCode::Backspace,
         keysyms::KEY_Tab => KeyCode::Tab,
-        keysyms::KEY_Return => KeyCode::Enter,
+        keysyms::KEY_ISO_Left_Tab => KeyCode::BackTab,
+        keysyms::KEY_Return | keysyms::KEY_KP_Enter => KeyCode::Enter,
         keysyms::KEY_Escape => KeyCode::Esc,
-        keysyms::KEY_Home => KeyCode::Home,
-        keysyms::KEY_Left => KeyCode::Left,
-        keysyms::KEY_Up => KeyCode::Up,
-        keysyms::KEY_Right => KeyCode::Right,
-        keysyms::KEY_Down => KeyCode::Down,
-        keysyms::KEY_Page_Up => KeyCode::PageUp,
-        keysyms::KEY_Page_Down => KeyCode::PageDown,
-        keysyms::KEY_End => KeyCode::End,
-        keysyms::KEY_Insert => KeyCode::Insert,
-        keysyms::KEY_Delete => KeyCode::Delete,
+        keysyms::KEY_Home | keysyms::KEY_KP_Home => KeyCode::Home,
+        keysyms::KEY_Left | keysyms::KEY_KP_Left => KeyCode::Left,
+        keysyms::KEY_Up | keysyms::KEY_KP_Up => KeyCode::Up,
+        keysyms::KEY_Right | keysyms::KEY_KP_Right => KeyCode::Right,
+        keysyms::KEY_Down | keysyms::KEY_KP_Down => KeyCode::Down,
+        keysyms::KEY_Page_Up | keysyms::KEY_KP_Page_Up => KeyCode::PageUp,
+        keysyms::KEY_Page_Down | keysyms::KEY_KP_Page_Down => KeyCode::PageDown,
+        keysyms::KEY_End | keysyms::KEY_KP_End => KeyCode::End,
+        keysyms::KEY_Insert | keysyms::KEY_KP_Insert => KeyCode::Insert,
+        keysyms::KEY_Delete | keysyms::KEY_KP_Delete => KeyCode::Delete,
         keysyms::KEY_F1..=keysyms::KEY_F35 => KeyCode::F((raw - keysyms::KEY_F1 + 1) as u8),
         _ => KeyCode::Char(sym.key_char()?),
     })
@@ -343,6 +379,12 @@ mod tests {
         for in_space in [false, true] {
             let bindings = || space.keys.iter().filter(|_| in_space).chain(&mux.keys);
             let action = |key, mods| PaneMode::Move.action(key, mods, bindings(), &movement);
+            for n in 1..=9 {
+                let key = KeyCode::Char(char::from_digit(n, 10).unwrap());
+                let binding = action(key, mux.leader | KeyModifiers::SHIFT).unwrap();
+                assert_eq!(binding.move_to_tab_number(), Some(n as usize));
+                assert_eq!(action(key, KeyModifiers::SHIFT), None);
+            }
             let m = KeyCode::Char('m');
             assert_eq!(action(m, mux.leader), Some(ExitMove));
             assert_eq!(action(m, KeyModifiers::NONE), None);
@@ -385,6 +427,36 @@ mod tests {
     }
 
     #[test]
+    fn shift_tab_resolves_to_back_tab() {
+        use smithay::input::keyboard::Keysym;
+        assert_eq!(
+            super::crossterm_key(Keysym::ISO_Left_Tab),
+            Some(KeyCode::BackTab)
+        );
+    }
+
+    #[test]
+    fn keypad_navigation_matches_the_main_keys() {
+        use smithay::input::keyboard::Keysym;
+        for (keypad, key) in [
+            (Keysym::KP_Enter, KeyCode::Enter),
+            (Keysym::KP_Home, KeyCode::Home),
+            (Keysym::KP_Left, KeyCode::Left),
+            (Keysym::KP_Up, KeyCode::Up),
+            (Keysym::KP_Right, KeyCode::Right),
+            (Keysym::KP_Down, KeyCode::Down),
+            (Keysym::KP_Page_Up, KeyCode::PageUp),
+            (Keysym::KP_Page_Down, KeyCode::PageDown),
+            (Keysym::KP_End, KeyCode::End),
+            (Keysym::KP_Insert, KeyCode::Insert),
+            (Keysym::KP_Delete, KeyCode::Delete),
+            (Keysym::KP_4, KeyCode::Char('4')),
+        ] {
+            assert_eq!(super::crossterm_key(keypad), Some(key));
+        }
+    }
+
+    #[test]
     fn component_bindings_require_a_name_or_absolute_path() {
         for component in ["", "./from-project"] {
             let config = toml::from_str(&format!(
@@ -413,7 +485,7 @@ mod tests {
                     .chain(&mux.keys)
                     .filter(|binding| {
                         binding.key == KeyCode::Char(key)
-                            && binding.modifiers == (KeyModifiers::ALT | extra)
+                            && binding.modifiers == (KeyModifiers::SUPER | extra)
                     })
                     .map(|binding| binding.action)
                     .collect::<Vec<_>>()
@@ -428,14 +500,16 @@ mod tests {
     fn default_binding_lists_resolve_without_duplicates() {
         let config: Config = toml::from_str(include_str!("../../config/ratspace.toml")).unwrap();
         let bindings = config.bindings;
+        let fallback = crate::config::LeaderBindings::default();
         for section in [
+            &fallback,
             &bindings.multiplexer,
             &bindings.space,
             &bindings.resize,
             &bindings.movement,
         ] {
             let resolved = ModeBindings::resolve(section).unwrap();
-            assert_eq!(resolved.leader, KeyModifiers::ALT);
+            assert_eq!(resolved.leader, KeyModifiers::SUPER);
         }
         let terminal = super::terminal_bindings(bindings.terminal.as_ref()).unwrap();
         let defaults = super::terminal_bindings(None).unwrap();

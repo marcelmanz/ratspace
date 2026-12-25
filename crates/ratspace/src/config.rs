@@ -4,7 +4,10 @@ use serde::Deserialize;
 
 use crate::multiplexer::MultiplexerAction;
 
+mod animations;
 mod load;
+
+pub(crate) use animations::Animations;
 
 /// Name of the Wayland display environment variable.
 pub(crate) const WAYLAND_DISPLAY: &str = "WAYLAND_DISPLAY";
@@ -19,15 +22,16 @@ pub(crate) struct Config {
     pub(crate) keyboard: KeyboardConfig,
     /// Cursor theme and libinput acceleration settings for TTY sessions.
     #[serde(default)]
-    #[cfg_attr(not(feature = "tty"), allow(dead_code))]
     pub(crate) pointer: PointerConfig,
     /// Display settings for TTY sessions.
     #[serde(default)]
-    #[cfg_attr(not(feature = "tty"), allow(dead_code))]
     pub(crate) output: OutputConfig,
     /// Environment variables passed to shell processes.
     #[serde(default)]
     pub(crate) env: HashMap<String, String>,
+    /// Exact Wayland app IDs mapped to numbered tabs.
+    #[serde(default)]
+    pub(crate) window_groups: HashMap<String, std::num::NonZeroUsize>,
     /// Settings for the Wayland compositor and its output.
     #[serde(default)]
     pub(crate) compositor: CompositorConfig,
@@ -54,7 +58,7 @@ pub(crate) struct BarConfig {
     pub(crate) status_colors: StatusColors,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum StatusColors {
     #[default]
@@ -82,9 +86,8 @@ impl Default for BarConfig {
 }
 
 /// Cursor and pointer settings for the TTY backend.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
-#[cfg_attr(not(feature = "tty"), allow(dead_code))]
 pub(crate) struct PointerConfig {
     /// Cursor theme; defaults to XCURSOR_THEME or the system default.
     pub(crate) cursor_theme: Option<String>,
@@ -93,6 +96,8 @@ pub(crate) struct PointerConfig {
     /// Libinput acceleration in the range -1.0 to 1.0.
     pub(crate) touchpad_acceleration: f64,
     pub(crate) mouse_acceleration: f64,
+    /// Multiplier for continuous scrolling, independent of cursor acceleration.
+    pub(crate) touchpad_scroll_speed: f64,
 }
 
 impl Default for PointerConfig {
@@ -102,16 +107,16 @@ impl Default for PointerConfig {
             cursor_size: None,
             touchpad_acceleration: 0.3,
             mouse_acceleration: 0.0,
+            touchpad_scroll_speed: 1.5,
         }
     }
 }
 
 /// Display settings for the TTY backend.
 #[derive(Debug, Deserialize)]
-#[serde(default)]
-#[cfg_attr(not(feature = "tty"), allow(dead_code))]
+#[serde(default, deny_unknown_fields)]
 pub(crate) struct OutputConfig {
-    /// Scale for apps, panels and the cursor in the range 1.0 to 4.0.
+    /// Scale for Wayland apps and the cursor in the range 1.0 to 4.0.
     pub(crate) scale: f64,
 }
 
@@ -148,7 +153,7 @@ pub(crate) struct LeaderBindings {
 impl Default for LeaderBindings {
     fn default() -> Self {
         Self {
-            leader: "alt".to_owned(),
+            leader: "super".to_owned(),
             keys: Vec::new(),
         }
     }
@@ -235,6 +240,13 @@ pub(crate) struct SpaceThemeConfig {
     pub(crate) twinkle_interval_ms: u64,
 }
 
+impl SpaceThemeConfig {
+    pub(crate) fn interval(&self) -> Option<std::time::Duration> {
+        (self.twinkle_strength > 0 && self.twinkle_interval_ms > 0)
+            .then(|| std::time::Duration::from_millis(self.twinkle_interval_ms.max(50)))
+    }
+}
+
 impl Default for SpaceThemeConfig {
     fn default() -> Self {
         Self {
@@ -273,6 +285,7 @@ pub(crate) struct AnsiColors {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct CompositorConfig {
+    pub(crate) animations: Animations,
     /// Pane borders and focus colors.
     pub(crate) style: PaneStyleConfig,
 }

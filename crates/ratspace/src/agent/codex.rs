@@ -152,7 +152,7 @@ fn indexed(home: &Path, cwd: Option<&Path>, selector: Option<&str>) -> Option<Ve
     )
 }
 
-fn uuid(s: &str) -> bool {
+pub(super) fn uuid(s: &str) -> bool {
     s.len() == 36
         && s.bytes().enumerate().all(|(i, c)| {
             if matches!(i, 8 | 13 | 18 | 23) {

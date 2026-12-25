@@ -58,6 +58,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn modified_enter_follows_the_programs_keyboard_mode() {
+        let mut terminal = Terminal::new(80, 24).unwrap();
+        let enter = |terminal: &Terminal, modifiers| {
+            encode_key(KeyEvent::new(KeyCode::Enter, modifiers), terminal).unwrap()
+        };
+        assert_eq!(enter(&terminal, KeyModifiers::CONTROL), b"\r");
+
+        // Codex pushes flags 1, 2 and 4. We report the supported flags, 1 and 4.
+        let reply = terminal.process_output(b"\x1b[>7u\x1b[?u").unwrap();
+        assert_eq!(reply, b"\x1b[?5u");
+        assert_eq!(enter(&terminal, KeyModifiers::NONE), b"\r");
+        assert_eq!(enter(&terminal, KeyModifiers::CONTROL), b"\x1b[13;5u");
+        assert_eq!(enter(&terminal, KeyModifiers::SHIFT), b"\x1b[13;2u");
+        terminal.process_output(b"\x1b[<u").unwrap();
+        assert_eq!(enter(&terminal, KeyModifiers::CONTROL), b"\r");
+    }
+
+    #[test]
     fn preserves_resolved_text_and_shifted_navigation() {
         let terminal = Terminal::new(80, 24).unwrap();
         let encode = |key, modifiers| encode_key(KeyEvent::new(key, modifiers), &terminal).unwrap();
@@ -66,5 +84,6 @@ mod tests {
         assert_eq!(encode(KeyCode::Char('!'), KeyModifiers::SHIFT), b"!");
         assert_eq!(encode(KeyCode::Char('C'), KeyModifiers::CONTROL), [3]);
         assert_eq!(encode(KeyCode::Left, KeyModifiers::SHIFT), b"\x1b[1;2D");
+        assert_eq!(encode(KeyCode::BackTab, KeyModifiers::SHIFT), b"\x1b[Z");
     }
 }

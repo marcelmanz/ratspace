@@ -111,4 +111,4 @@ the other shortcuts. Use the executable path from `component run --json`.
 { key = "u", action = "ToggleComponent", component = "/absolute/path/to/my-panel" },
 ```
 
-Restart Ratspace. <kbd>Leader</kbd>+<kbd>U</kbd> now opens and closes your component.
+Run `ratspace reload`, then press <kbd>Super</kbd>+<kbd>U</kbd> to toggle your component.

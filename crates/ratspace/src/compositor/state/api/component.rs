@@ -109,7 +109,12 @@ impl State {
                 ));
             }
         };
-        let launch = crate::components::Launch { name, scope, file };
+        let launch = crate::components::Launch {
+            name,
+            scope,
+            file,
+            confirm: false,
+        };
         let mux = self
             .multiplexer
             .as_ref()
@@ -150,19 +155,13 @@ impl State {
             if source.is_none() && scope != ratspace_component::workspace::Scope::Workspace {
                 return Err(RpcError::invalid("source closed, use workspace scope"));
             }
-            let cwd = source
-                .and_then(|id| mux.pane(id))
-                .and_then(Pane::working_directory)
-                .or_else(|| pane.working_directory())
-                .context("cannot determine component directory")?;
-            let mut next = Pane::component(
-                launch,
-                &cwd,
-                &self.socket_name,
-                &self.environment,
-                id,
-                source,
+            let cwd = launch.directory(
+                source
+                    .and_then(|id| mux.pane(id))
+                    .and_then(Pane::working_directory)
+                    .or_else(|| pane.working_directory()),
             )?;
+            let mut next = Pane::component(launch, &cwd, &self.host, id, source)?;
             next.sources.clone_from(&pane.sources);
             next.font_scale = pane.font_scale;
             let (cols, rows) = pane.size();
@@ -173,7 +172,10 @@ impl State {
                 .and_then(|mux| mux.pane_mut(id))
                 .context("component unavailable")?;
             self.pty_reapers
-                .push(std::mem::replace(current, next).close());
+                .extend(std::mem::replace(current, next).close());
+            if let Some(renderer) = &mut self.terminal_renderer {
+                renderer.transfers.forget(id);
+            }
             self.api
                 .record(source.unwrap_or(id), "Component opened", name);
             self.shell_key_repeat = None;

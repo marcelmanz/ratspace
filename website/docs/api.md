@@ -1,14 +1,10 @@
 # Workspace API and CLI
 
 Ratspace starts its API when you open the desktop. You can use the CLI from
-any shell on the same machine.
+any shell on the same machine. For a [named session](sessions.md),
+add `-s NAME` before the command.
 
-If you started Ratspace with `cargo run`, run this in a Ratspace terminal
-to try the examples.
-
-```sh
-alias ratspace='"$RATSPACE_BIN"'
-```
+If you use `cargo run`, substitute `"$RATSPACE_BIN"` for `ratspace` inside a pane.
 
 ## Find a pane
 
@@ -50,6 +46,51 @@ after it exits. Use the pane ID if you plan to reuse the label.
 - `capture` reads visible text. If a graphical app covers the terminal,
   `send` and `capture` still target the terminal underneath.
 
+In a named session, [use `run --resume`](sessions.md#resume-a-command) to
+save the command and ask before running it again after a restart.
+
+## Group windows by tab
+
+Use a tab to keep related terminals and apps together. An app moves with
+the shell that launched it.
+
+### Move a window with the keyboard
+
+Focus a pane and press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> to move it
+to tab 3 and follow it. Pick any number from 1 to 9. Ratspace creates the tab
+if needed.
+
+### Group panes from a script
+
+Give commands the same `--tab` number to start them together.
+
+```sh
+ratspace run --tab 3 --label server -- python3 -m http.server --bind 127.0.0.1
+ratspace run --tab 3 -- sh
+```
+
+Move the server without restarting it. You can also use a [pane or app ID](#find-a-pane)
+instead of the label.
+
+```sh
+ratspace move server --tab 2
+```
+
+### Group apps automatically
+
+Find each app's Wayland `app_id` with `ratspace app list --json`. Map the
+exact IDs to tab numbers in [ratspace.toml](./#configuration).
+
+```toml
+[window_groups]
+firefox = 2
+discord = 2
+```
+
+Run `ratspace reload`, then launch Firefox and Discord from separate shells.
+Both panes move to tab 2. Rules apply to the first window opened from each
+shell. An explicit `--tab` takes priority.
+
 ## Native components
 
 Open [Explorer and Preview](components.md#explore-a-project) beside the same pane.
@@ -75,7 +116,7 @@ try `ratspace component run activity --scope workspace`.
 
 ## Program status
 
-Press <kbd>Leader</kbd>+<kbd>A</kbd> to open Activity. Run this in the original Ratspace terminal
+Press <kbd>Super</kbd>+<kbd>A</kbd> to open Activity. Run this in the original Ratspace terminal
 and watch the build go from 37% to complete.
 
 ```sh

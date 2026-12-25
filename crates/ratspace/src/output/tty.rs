@@ -1,4 +1,4 @@
-use std::{cell::RefCell, os::fd::OwnedFd, path::Path, rc::Rc};
+use std::{cell::RefCell, os::fd::OwnedFd, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, anyhow};
 use smithay::{
@@ -17,12 +17,7 @@ use smithay::{
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
             ImportEgl, ImportMemWl,
-            element::{
-                Kind,
-                memory::MemoryRenderBufferRenderElement,
-                surface::{WaylandSurfaceRenderElement, render_elements_from_surface_tree},
-                utils::{Relocate, RelocateRenderElement},
-            },
+            element::{Kind, memory::MemoryRenderBufferRenderElement},
             gles::GlesRenderer,
         },
         session::{Event as SessionEvent, Session, libseat::LibSeatSession},
@@ -30,7 +25,10 @@ use smithay::{
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
-        calloop::{EventLoop, LoopHandle},
+        calloop::{
+            EventLoop, LoopHandle, RegistrationToken,
+            timer::{TimeoutAction, Timer},
+        },
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
         input::Libinput,
         rustix::fs::OFlags,
@@ -38,15 +36,11 @@ use smithay::{
     utils::{DeviceFd, Transform},
 };
 
-use super::cursor::Cursors;
-use crate::{compositor::state::State, config::PointerConfig};
+mod pointer;
+use crate::{compositor::state::State, config::Config};
+use pointer::Pointer;
 
-smithay::backend::renderer::element::render_elements! {
-    OutputElement<=GlesRenderer>;
-    Terminal=MemoryRenderBufferRenderElement<GlesRenderer>,
-    Window=RelocateRenderElement<crate::compositor::state::PaneWindowRenderElement<GlesRenderer>>,
-    CursorSurface=WaylandSurfaceRenderElement<GlesRenderer>,
-}
+type OutputElement = super::scene::OutputElement<GlesRenderer>;
 
 type TtyDrmOutput =
     DrmOutput<GbmAllocator<DrmDeviceFd>, GbmFramebufferExporter<DrmDeviceFd>, (), DrmDeviceFd>;
@@ -73,7 +67,7 @@ struct TtyBackend {
     drm_output: TtyDrmOutput,
     /// GLES renderer bound to the DRM device's GBM buffers.
     renderer: GlesRenderer,
-    cursors: Cursors,
+    pointer: Pointer,
     /// Wayland output used for surface rendering and callbacks.
     output: Output,
     /// CRTC whose pageflip events complete our submitted frames.
@@ -86,6 +80,8 @@ struct TtyBackend {
     needs_redraw: bool,
     /// Whether an idle render callback has already been queued.
     redraw_scheduled: bool,
+    /// Fallback for an empty frame, superseded by a real page flip.
+    callback_timer: Option<RegistrationToken>,
 }
 
 /// Sets up libseat, the DRM output, input, and redraw event sources.
@@ -94,23 +90,10 @@ impl TtyOutput {
     pub(crate) fn init(
         event_loop: &mut EventLoop<'static, State>,
         state: &mut State,
-        pointer: &PointerConfig,
-        scale: f64,
+        config: &Config,
     ) -> Result<(i32, i32)> {
-        if !(1.0..=4.0).contains(&scale) {
-            return Err(anyhow!("output.scale must be between 1.0 and 4.0"));
-        }
-        let cursors = Cursors::new(pointer, scale)?;
-        for (name, value) in [
-            ("touchpad_acceleration", pointer.touchpad_acceleration),
-            ("mouse_acceleration", pointer.mouse_acceleration),
-        ] {
-            if !value.is_finite() || !(-1.0..=1.0).contains(&value) {
-                return Err(anyhow!("pointer.{name} must be between -1.0 and 1.0"));
-            }
-        }
-        let touchpad_acceleration = pointer.touchpad_acceleration;
-        let mouse_acceleration = pointer.mouse_acceleration;
+        let scale = config.output.scale;
+        let pointer = Pointer::new(&config.pointer, scale)?;
         let (mut session, session_notifier) =
             LibSeatSession::new().context("create libseat session for TTY output")?;
         let seat_name = session.seat();
@@ -154,7 +137,6 @@ impl TtyOutput {
             render_formats,
         );
 
-        state.enable_software_cursor();
         let output = Self::create_output(state, &connector, drm_mode, scale);
         let drm_output = output_manager
             .initialize_output::<_, OutputElement>(
@@ -174,19 +156,24 @@ impl TtyOutput {
             output_manager,
             drm_output,
             renderer,
-            cursors,
+            pointer,
             output: output.clone(),
             crtc,
             frame_pending: false,
             session_active: session.is_active(),
             needs_redraw: false,
             redraw_scheduled: false,
+            callback_timer: None,
         }));
         let loop_handle = event_loop.handle();
 
+        let cursor_backend = Rc::clone(&backend);
+        state.enable_software_cursor(move |settings| {
+            cursor_backend.borrow_mut().pointer.reload(settings, scale)
+        });
         let redraw_backend = Rc::clone(&backend);
         let redraw_handle = loop_handle.clone();
-        state.set_redraw_requester(Rc::new(move || {
+        state.set_redraw_requester(Rc::new(move |_| {
             Self::request_redraw(&redraw_handle, &redraw_backend);
         }));
 
@@ -200,35 +187,17 @@ impl TtyOutput {
             .map_err(|_| anyhow!("assign libinput to seat {seat_name}"))?;
         let input_backend = LibinputInputBackend::new(libinput.clone());
         let mut switch_session = session.clone();
+        let devices = Rc::clone(&backend);
         event_loop
             .handle()
             .insert_source(input_backend, move |mut event, _, state| {
-                if let smithay::backend::input::InputEvent::DeviceAdded { device } = &mut event {
-                    use smithay::reexports::input::{DeviceCapability, ScrollMethod};
-                    let touchpad = device.config_tap_finger_count() > 0
-                        || device
-                            .config_scroll_methods()
-                            .contains(&ScrollMethod::TwoFinger);
-                    if device.has_capability(DeviceCapability::Pointer)
-                        && device.config_accel_is_available()
-                    {
-                        let _ = device.config_accel_set_speed(if touchpad {
-                            touchpad_acceleration
-                        } else {
-                            mouse_acceleration
-                        });
+                use smithay::backend::input::InputEvent;
+                match &mut event {
+                    InputEvent::DeviceAdded { device } => devices.borrow_mut().pointer.add(device),
+                    InputEvent::DeviceRemoved { device } => {
+                        devices.borrow_mut().pointer.remove(device)
                     }
-                    if device.config_tap_finger_count() > 0 {
-                        let _ = device.config_tap_set_enabled(true);
-                    }
-                    if device
-                        .config_scroll_methods()
-                        .contains(&smithay::reexports::input::ScrollMethod::TwoFinger)
-                    {
-                        let _ = device.config_scroll_set_method(
-                            smithay::reexports::input::ScrollMethod::TwoFinger,
-                        );
-                    }
+                    _ => {}
                 }
                 if let Some(vt) = state.process_tty_input_event(event)
                     && let Err(error) = switch_session.change_vt(i32::from(vt))
@@ -392,9 +361,11 @@ impl TtyOutput {
             .handle()
             .insert_source(notifier, move |event, _, state| match event {
                 SessionEvent::PauseSession => {
+                    state.host_focus(false);
                     libinput.suspend();
                     let mut backend = session_backend.borrow_mut();
                     backend.session_active = false;
+                    backend.cancel_frame_callbacks(&redraw_handle);
                     backend.output_manager.pause();
                 }
                 SessionEvent::ActivateSession => {
@@ -419,6 +390,7 @@ impl TtyOutput {
                     backend.drm_output.reset_buffers();
                     backend.session_active = true;
                     drop(backend);
+                    state.host_focus(true);
                     Self::request_redraw(&redraw_handle, &redraw_backend);
                 }
             })
@@ -451,71 +423,92 @@ impl TtyOutput {
         };
         if should_schedule {
             let backend = Rc::clone(backend);
+            let callback_handle = handle.clone();
             handle.insert_idle(move |state| {
-                if let Err(error) = backend.borrow_mut().render(state) {
-                    state.stop_with_error(error.context("render TTY output"));
+                let result = backend.borrow_mut().render(state);
+                match result {
+                    Ok(true) => Self::schedule_frame_callbacks(&callback_handle, &backend, state),
+                    Ok(false) => backend
+                        .borrow_mut()
+                        .cancel_frame_callbacks(&callback_handle),
+                    Err(error) => state.stop_with_error(error.context("render TTY output")),
                 }
             });
         }
     }
+
+    /// Paces clients after an empty frame, which has no pageflip to wait for.
+    fn schedule_frame_callbacks(
+        handle: &LoopHandle<'static, State>,
+        backend: &Rc<RefCell<TtyBackend>>,
+        state: &mut State,
+    ) {
+        let mut tty = backend.borrow_mut();
+        if tty.callback_timer.is_some() {
+            return;
+        }
+        let refresh = tty.output.current_mode().map(|mode| mode.refresh);
+        let timer = Timer::from_duration(frame_interval(refresh));
+        let backend = Rc::clone(backend);
+        match handle.insert_source(timer, move |_, _, state| {
+            let output = {
+                let mut backend = backend.borrow_mut();
+                backend.callback_timer = None;
+                if !backend.session_active || backend.frame_pending {
+                    return TimeoutAction::Drop;
+                }
+                backend.output.clone()
+            };
+            state.send_frame_callbacks(&output);
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => tty.callback_timer = Some(token),
+            Err(error) => state.stop_with_error(anyhow!("schedule frame callbacks: {error}")),
+        }
+    }
+}
+
+/// DRM reports millihertz. Fall back to 60 Hz for modes with no usable rate.
+fn frame_interval(refresh: Option<i32>) -> Duration {
+    let mhz = refresh.filter(|rate| *rate > 0).unwrap_or(60_000);
+    Duration::from_nanos(1_000_000_000_000 / mhz as u64)
 }
 
 /// Renders the terminal and native surfaces to the physical output.
 impl TtyBackend {
-    /// Renders and queues a frame when the output is ready.
-    fn render(&mut self, state: &mut State) -> Result<()> {
+    fn cancel_frame_callbacks(&mut self, handle: &LoopHandle<'static, State>) {
+        if let Some(token) = self.callback_timer.take() {
+            handle.remove(token);
+        }
+    }
+
+    /// Renders and queues a frame when the output is ready. Returns whether it was empty.
+    fn render(&mut self, state: &mut State) -> Result<bool> {
         self.redraw_scheduled = false;
         if !self.session_active {
             self.needs_redraw = true;
-            return Ok(());
+            return Ok(false);
         }
         if self.frame_pending {
             self.needs_redraw = true;
-            return Ok(());
+            return Ok(false);
         }
         self.needs_redraw = false;
 
         let mut elements = Vec::new();
         if let Some(((x, y), image)) = state.pointer_cursor() {
-            use smithay::input::pointer::{CursorImageStatus, CursorImageSurfaceData};
+            use smithay::input::pointer::CursorImageStatus;
             use smithay::reexports::wayland_server::Resource;
             let scale = self.output.current_scale().fractional_scale();
             match image {
                 CursorImageStatus::Hidden => {}
-                CursorImageStatus::Surface(surface) if surface.is_alive() => {
-                    let hotspot = smithay::wayland::compositor::with_states(&surface, |states| {
-                        states
-                            .data_map
-                            .get::<CursorImageSurfaceData>()
-                            .and_then(|data| data.lock().ok().map(|attrs| attrs.hotspot))
-                            .unwrap_or_default()
-                    });
-                    let location = (
-                        ((x - f64::from(hotspot.x)) * scale).round() as i32,
-                        ((y - f64::from(hotspot.y)) * scale).round() as i32,
-                    );
-                    elements.extend(
-                        render_elements_from_surface_tree::<
-                            _,
-                            WaylandSurfaceRenderElement<GlesRenderer>,
-                        >(
-                            &mut self.renderer,
-                            &surface,
-                            location,
-                            scale,
-                            1.0,
-                            Kind::Cursor,
-                        )
-                        .into_iter()
-                        .map(OutputElement::CursorSurface),
-                    );
-                }
+                CursorImageStatus::Surface(surface) if surface.is_alive() => {}
                 status => {
                     let icon = match status {
                         CursorImageStatus::Named(icon) => icon,
                         _ => smithay::input::pointer::CursorIcon::Default,
                     };
-                    let cursor = self.cursors.image(icon);
+                    let cursor = self.pointer.cursors.image(icon);
                     let source = smithay::utils::Rectangle::from_size(
                         (
                             f64::from(cursor.source_size.0),
@@ -542,204 +535,11 @@ impl TtyBackend {
                 }
             }
         }
-        if let Some((pixels, source_size, opacity)) = state.splash_overlay() {
-            let logical_size = state
-                .output_geometry_size(&self.output)
-                .context("output is not mapped in the desktop space")?;
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (0.0, 0.0),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::from_size(source_size.into())),
-                    Some(logical_size),
-                    Kind::Unspecified,
-                )
-                .context("upload startup splash")?,
-            ));
-        }
-        let app_elements = state.render_window_elements(
+        elements.extend(super::scene::elements(
+            state,
             &mut self.renderer,
-            self.output.current_scale().fractional_scale(),
-            false,
-        );
-        let transition = state.tab_transition();
-        let incoming_offset = transition.map_or(0, |(_, _, _, incoming)| incoming);
-        let terminal_element = if let Some(terminal_pixels) = state.terminal_pixels() {
-            let source_size = state.terminal_source_size();
-            let logical_size = state
-                .output_geometry_size(&self.output)
-                .context("output is not mapped in the desktop space")?;
-            Some(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (f64::from(incoming_offset), 0.0),
-                    terminal_pixels,
-                    None,
-                    Some(smithay::utils::Rectangle::from_size(source_size.into())),
-                    Some(logical_size),
-                    Kind::Unspecified,
-                )
-                .context("upload terminal buffer to DRM output")?,
-            ))
-        } else {
-            None
-        };
-        if let Some((pixels, (width, height), opacity)) = state.tab_overlay() {
-            let scale = self.output.current_scale().fractional_scale();
-            let size = (
-                (width as f64 / scale).ceil() as i32,
-                (height as f64 / scale).ceil() as i32,
-            );
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (0.0, state.animated_bar_y(height, opacity)),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::from_size(
-                        (width as f64, height as f64).into(),
-                    )),
-                    Some(size.into()),
-                    Kind::Unspecified,
-                )
-                .context("upload workspace overlay")?,
-            ));
-        }
-        if let Some((pixels, (width, height), offset, opacity)) = state.status_overlay() {
-            let physical = self
-                .output
-                .current_mode()
-                .context("output has no current mode")?
-                .size;
-            let scale = self.output.current_scale().fractional_scale();
-            let size = (
-                (width as f64 / scale).ceil() as i32,
-                (height as f64 / scale).ceil() as i32,
-            );
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (
-                        f64::from(physical.w) - width as f64,
-                        state.animated_bar_y(height, opacity),
-                    ),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::new(
-                        (offset as f64, 0.0).into(),
-                        (width as f64, height as f64).into(),
-                    )),
-                    Some(size.into()),
-                    Kind::Unspecified,
-                )
-                .context("upload status overlay")?,
-            ));
-        }
-        if let Some((pixels, (width, height), offset, opacity)) = state.notice_overlay() {
-            let scale = self.output.current_scale().fractional_scale();
-            let size = (
-                (width as f64 / scale).ceil() as i32,
-                (height as f64 / scale).ceil() as i32,
-            );
-            elements.push(OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (offset as f64, state.animated_bar_y(height, opacity)),
-                    pixels,
-                    Some(opacity),
-                    Some(smithay::utils::Rectangle::new(
-                        (offset as f64, 0.0).into(),
-                        (width as f64, height as f64).into(),
-                    )),
-                    Some(size.into()),
-                    Kind::Unspecified,
-                )
-                .context("upload notification")?,
-            ));
-        }
-        elements.extend(
-            state
-                .render_layer_elements(
-                    &mut self.renderer,
-                    &self.output,
-                    &[
-                        smithay::wayland::shell::wlr_layer::Layer::Overlay,
-                        smithay::wayland::shell::wlr_layer::Layer::Top,
-                    ],
-                )
-                .into_iter()
-                .map(OutputElement::CursorSurface),
-        );
-        // Application surfaces render above their pane terminals.
-        elements.extend(app_elements.into_iter().map(|element| {
-            OutputElement::Window(RelocateRenderElement::from_element(
-                element,
-                (incoming_offset, 0),
-                Relocate::Relative,
-            ))
-        }));
-        elements.extend(
-            state
-                .render_font_layers(&mut self.renderer, incoming_offset, false)?
-                .into_iter()
-                .map(OutputElement::Terminal),
-        );
-        elements.extend(terminal_element);
-        if let Some((pixels, source_size, offset, _)) = transition {
-            let logical_size = state
-                .output_geometry_size(&self.output)
-                .context("output is not mapped in the desktop space")?;
-            let old_terminal = OutputElement::Terminal(
-                MemoryRenderBufferRenderElement::from_buffer(
-                    &mut self.renderer,
-                    (f64::from(offset), 0.0),
-                    pixels,
-                    None,
-                    Some(smithay::utils::Rectangle::from_size(source_size.into())),
-                    Some(logical_size),
-                    Kind::Unspecified,
-                )
-                .context("upload previous workspace")?,
-            );
-            let old_windows = state
-                .render_window_elements(
-                    &mut self.renderer,
-                    self.output.current_scale().fractional_scale(),
-                    true,
-                )
-                .into_iter()
-                .map(|element| {
-                    OutputElement::Window(RelocateRenderElement::from_element(
-                        element,
-                        (offset, 0),
-                        Relocate::Relative,
-                    ))
-                });
-            elements.extend(old_windows);
-            elements.extend(
-                state
-                    .render_font_layers(&mut self.renderer, offset, true)?
-                    .into_iter()
-                    .map(OutputElement::Terminal),
-            );
-            elements.push(old_terminal);
-        }
-
-        elements.extend(
-            state
-                .render_layer_elements(
-                    &mut self.renderer,
-                    &self.output,
-                    &[
-                        smithay::wayland::shell::wlr_layer::Layer::Bottom,
-                        smithay::wayland::shell::wlr_layer::Layer::Background,
-                    ],
-                )
-                .into_iter()
-                .map(OutputElement::CursorSurface),
-        );
+            &self.output,
+        )?);
         let frame = match self.drm_output.render_frame(
             &mut self.renderer,
             &elements,
@@ -752,14 +552,12 @@ impl TtyBackend {
             {
                 self.session_active = false;
                 self.needs_redraw = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(anyhow!("render DRM frame: {error:?}")),
         };
         if frame.is_empty {
-            drop(frame);
-            state.send_frame_callbacks(&self.output);
-            return Ok(());
+            return Ok(true);
         }
         if frame.needs_sync()
             && let smithay::backend::drm::compositor::PrimaryPlaneElement::Swapchain(element) =
@@ -779,11 +577,27 @@ impl TtyBackend {
                 // DRM master can be revoked before libseat delivers PauseSession.
                 self.session_active = false;
                 self.needs_redraw = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(anyhow!("queue DRM frame: {error:?}")),
         }
         self.frame_pending = true;
-        Ok(())
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_frame_uses_the_refresh_period_or_a_safe_default() {
+        assert_eq!(
+            frame_interval(Some(120_000)),
+            Duration::from_nanos(8_333_333)
+        );
+        for refresh in [None, Some(0), Some(-1)] {
+            assert_eq!(frame_interval(refresh), frame_interval(Some(60_000)));
+        }
     }
 }

@@ -9,7 +9,7 @@ use ratatui::{
 use crate::config::{PaneBorder, PaneStyleConfig};
 
 /// Draws pane borders and computes the content rectangle inside them.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) struct PaneStyle {
     border: Option<BorderType>,
     active_border_color: Color,

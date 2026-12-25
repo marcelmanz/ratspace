@@ -7,7 +7,7 @@ use smithay::{
         PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
     },
     desktop::WindowSurfaceType,
-    input::pointer::{AxisFrame, ButtonEvent as WaylandButtonEvent, MotionEvent},
+    input::pointer::{ButtonEvent as WaylandButtonEvent, MotionEvent},
     reexports::wayland_server::protocol::wl_surface::WlSurface,
     utils::{Logical, Point, SERIAL_COUNTER},
 };
@@ -15,9 +15,9 @@ use smithay::{
 impl State {
     pub(super) fn drag_leader_down(&self) -> bool {
         let leader = if self.space.visible {
-            self.space_bindings.leader
+            self.bindings.space.leader
         } else {
-            self.multiplexer_bindings.leader
+            self.bindings.multiplexer.leader
         };
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         super::compositor_input::held_modifiers(&keyboard.modifier_state()).contains(leader)
@@ -155,7 +155,8 @@ impl State {
                                 self.drag_preview_area = None;
                                 if changed || dragging || !border || surface.is_some() {
                                     let focused = surface
-                                        .clone()
+                                        .as_ref()
+                                        .map(|surface| self.app_root_surface(surface))
                                         .or_else(|| self.focused_window_for_active_pane());
                                     self.set_app_focus(focused);
                                     let _ = self.redraw_terminal();
@@ -248,11 +249,6 @@ impl State {
                 None
             }
             InputEvent::PointerAxis { event } => {
-                if event.source() == smithay::backend::input::AxisSource::Finger
-                    && event.amount(Axis::Vertical) == Some(0.0)
-                {
-                    self.terminal_scroll = (None, 0.0);
-                }
                 let point =
                     Point::<f64, Logical>::from(self.pointer_location.unwrap_or((0.0, 0.0)));
                 let modifiers = self
@@ -277,34 +273,11 @@ impl State {
                 ) {
                     return None;
                 }
-                let vertical = event
-                    .amount_v120(Axis::Vertical)
-                    .map(|value| value / 120.0)
-                    .or_else(|| event.amount(Axis::Vertical).map(|value| value / 24.0))
-                    .unwrap_or(0.0);
-                if vertical != 0.0 && self.scroll_terminal((point.x, point.y), vertical) {
+                if self.scroll_terminal::<I>((point.x, point.y), &event) {
                     return None;
                 }
                 self.send_pointer_motion(point, Event::time(&event) as u32);
-                let mut frame = AxisFrame::new(Event::time(&event) as u32).source(event.source());
-                for axis in [Axis::Horizontal, Axis::Vertical] {
-                    if let Some(value) = event.amount(axis) {
-                        if value == 0.0
-                            && event.source() == smithay::backend::input::AxisSource::Finger
-                        {
-                            frame = frame.stop(axis);
-                        } else if value != 0.0 {
-                            frame = frame.value(axis, value);
-                        }
-                    }
-                    if let Some(steps) = event.amount_v120(axis) {
-                        frame = frame.v120(axis, steps as i32);
-                    }
-                    frame = frame.relative_direction(axis, event.relative_direction(axis));
-                }
-                let pointer = self.seat.get_pointer().expect("pointer was created");
-                pointer.axis(self, frame);
-                pointer.frame(self);
+                self.forward_scroll::<I>(&event);
                 None
             }
             event => Some(event),

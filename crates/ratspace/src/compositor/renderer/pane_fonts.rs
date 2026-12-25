@@ -3,7 +3,7 @@
 use super::{MAX_FONT_SIZE, TerminalRenderer, draw_component};
 use crate::{
     multiplexer::{Pane, PaneId},
-    terminal::buffer::Buffer,
+    terminal::buffer,
 };
 use anyhow::Result;
 use ratatui::{buffer::Buffer as Cells, layout::Rect};
@@ -169,7 +169,7 @@ impl TerminalRenderer {
         raster.cells.reset();
         let origin = (-i32::from(left), -i32::from(top));
         let cursor = if let Some(terminal) = pane.terminal() {
-            Buffer::render_clipped(terminal, origin, (cols, rows), &mut raster.cells);
+            buffer::render_clipped(terminal, origin, (cols, rows), &mut raster.cells);
             if focused && terminal.scroll_offset() == 0 {
                 Self::visible_cursor(terminal.screen(), Rect::new(0, 0, cols, rows))
                     .and_then(|(x, y)| Some((x.checked_sub(left)?, y.checked_sub(top)?)))

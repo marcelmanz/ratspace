@@ -6,7 +6,7 @@ Ratspace is both a terminal multiplexer and a Wayland desktop for Linux.
 
 | Tool | What runs in a pane? | Can I reattach? |
 | --- | --- | --- |
-| Ratspace | A terminal, a Wayland app or a [Ratatui component](components.md) | Planned |
+| Ratspace | A terminal, a Wayland app or a [Ratatui component](components.md) | Yes, [locally](sessions.md). |
 | [Rex](https://www.superlogical.com/rex/docs/what-is-rex) | A terminal block on a Rex server | Yes, even over SSH or Tailscale. |
 | [Zellij](https://zellij.dev/documentation/cli-actions.html#detach) | A terminal or a [Wasm plugin](https://zellij.dev/documentation/plugins.html) | Yes, from a terminal or [browser](https://zellij.dev/documentation/web-client.html). |
 | [tmux](https://github.com/tmux/tmux/wiki/Getting-Started#attaching-and-detaching) | A terminal | Yes, with `tmux attach` on the host. |
@@ -15,7 +15,7 @@ Ratspace is both a terminal multiplexer and a Wayland desktop for Linux.
 
 | Workspace | Where sessions run | Mobile access |
 | --- | --- | --- |
-| Ratspace | Linux (Wayland), Headless (planned) | iOS and Android planned |
+| Ratspace | Linux (Wayland), [headless](sessions.md#run-without-a-display) | iOS and Android planned |
 | [Rex](https://www.superlogical.com/rex/docs/what-is-rex) | macOS, Linux, FreeBSD, Windows | iOS app for iPhone and iPad |
 | [Zellij](https://zellij.dev/documentation/installation.html) | Linux, macOS, Windows | [Web client](https://zellij.dev/documentation/web-client.html) |
 | [tmux](https://github.com/tmux/tmux) | Linux, macOS, BSD and other Unix systems | Via an SSH app |

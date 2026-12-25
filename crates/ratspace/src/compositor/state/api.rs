@@ -3,7 +3,7 @@ use super::{State, space::Target};
 use crate::{
     api::{
         Request, Response, RpcError,
-        server::{Server, Subscriber},
+        server::{self, Subscriber},
     },
     multiplexer::{LayoutMode, PaneId},
     terminal::status::Report,
@@ -29,10 +29,10 @@ struct App {
 
 #[derive(Default)]
 pub(super) struct WorkspaceApi {
+    session: Option<crate::session::Info>,
     costs: crate::api::cost::Ledger,
     timeline: timeline::Timeline,
     completed: std::collections::VecDeque<control::Completed>,
-    server: Option<Server>,
     apps: FxHashMap<WlSurface, App>,
     next_app_id: u64,
     subscribers: Vec<Subscriber>,
@@ -66,70 +66,130 @@ impl State {
     pub(in crate::compositor) fn start_api(
         &mut self,
         event_loop: &mut EventLoop<'static, State>,
+        runtime: &crate::runtime::RuntimeDir,
     ) -> Result<()> {
+        let path = runtime.api_socket();
         let (sender, receiver) = channel::channel();
-        let server = Server::start(event_loop, sender)?;
+        server::start(event_loop, &path, sender)?;
+        if let crate::runtime::RuntimeDir::Named(lease) = runtime {
+            self.api.session = Some(lease.info.clone());
+        }
         if let Some(binary) = std::env::current_exe()?.to_str() {
-            self.environment
+            self.host
+                .environment
                 .insert("RATSPACE_BIN".into(), binary.to_owned());
         }
-        self.environment.insert(
+        self.host.environment.insert(
             "RATSPACE_SOCKET".into(),
-            server
-                .path()
-                .to_str()
+            path.to_str()
                 .context("API socket path is not UTF-8")?
                 .to_owned(),
         );
+        let handle = event_loop.handle().downgrade();
         event_loop
             .handle()
-            .insert_source(receiver, |event, _, state| {
-                if let channel::Event::Msg(message) = event {
+            .insert_source(receiver, move |event, _, state| {
+                if let channel::Event::Msg(dispatch) = event {
+                    let server::Dispatch::Call(message) = dispatch else {
+                        state.stop();
+                        return;
+                    };
                     // A client that timed out must not change focus when the loop resumes.
                     if Instant::now() >= message.deadline {
                         return;
                     }
-                    let response = if let Some(subscription) = message.subscription {
-                        state.api_subscribe(message.request, subscription)
-                    } else {
-                        let mut request = message.request;
-                        if (request.method.starts_with("pane.")
-                            || request.method.starts_with("cost.")
-                            || request.method == "timeline.list"
-                            || request.method == "component.open"
-                            || request.method == "workspace.snapshot")
-                            && let Ok(Some(label)) = request.selector()
-                            && !label.starts_with("pane-")
-                            && let Some(id) = state.pane_by_label(label)
-                        {
-                            request.params["id"] = json!(id.external());
+                    let mut request = message.request;
+                    let result = match message.transport {
+                        server::Transport::Subscribe(subscription) => {
+                            let _ = message
+                                .reply
+                                .send(state.api_subscribe(request, subscription));
+                            return;
                         }
-                        match state.api_request(&request) {
-                            Ok(value) => Response::success(request.id, value),
-                            Err(error) => Response::error(request.id, error.code, error.message),
+                        server::Transport::Reload(config) => {
+                            let Some(handle) = handle.upgrade() else {
+                                return;
+                            };
+                            state
+                                .reload_config(*config, &handle)
+                                .map(|()| json!({"reloaded": true}))
+                                .map_err(|error| RpcError::new(-32000, format!("{error:#}")))
                         }
+                        server::Transport::Switch(socket) => {
+                            let Some(handle) = handle.upgrade() else {
+                                return;
+                            };
+                            state
+                                .switch_session(&handle, socket)
+                                .map(|()| json!({"switching": request.params["name"]}))
+                                .map_err(RpcError::from)
+                        }
+                        server::Transport::Checkpoint(reply) => {
+                            state.api_request(&mut request).and_then(|value| {
+                                if request.method == "session.delete" {
+                                    state
+                                        .checkpoints
+                                        .as_mut()
+                                        .context("missing session")?
+                                        .delete(reply)?;
+                                } else {
+                                    state.save_desktop(crate::session::store::Save::Requested(
+                                        reply,
+                                    ))?;
+                                }
+                                Ok(value)
+                            })
+                        }
+                        server::Transport::Request => state.api_request(&mut request),
+                    };
+                    let response = match result {
+                        Ok(value) => Response::success(request.id, value),
+                        Err(error) => Response::error(request.id, error.code, error.message),
                     };
                     let _ = message.reply.send(response);
                 }
             })
             .map_err(|error| anyhow::anyhow!("register API listener: {error:?}"))?;
-        self.api.server = Some(server);
         Ok(())
     }
 
-    pub(in crate::compositor) fn shell_environment(
-        &self,
-    ) -> &std::collections::HashMap<String, String> {
-        &self.environment
+    /// Keep discovery cheap for other processes. Publish a new record only
+    /// on attachment changes or when the output actually changes size.
+    pub(in crate::compositor) fn sync_session(&mut self, lease: &mut crate::session::Lease) {
+        let attached = !self.detached();
+        let info = &mut lease.info;
+        if info.attached == attached && (info.width, info.height) == self.output_size {
+            return;
+        }
+        self.schedule_save();
+        info.attached = attached;
+        (info.width, info.height) = self.output_size;
+        self.api.session = Some(info.clone());
+        if let Err(e) = lease.publish() {
+            eprintln!("ratspace: update session record: {e:#}");
+        }
     }
 
-    fn api_request(&mut self, request: &Request) -> Result<Value, RpcError> {
+    fn api_request(&mut self, request: &mut Request) -> Result<Value, RpcError> {
+        if (request.method.starts_with("pane.")
+            || request.method.starts_with("cost.")
+            || request.method == "timeline.list"
+            || request.method == "component.open"
+            || request.method == "workspace.snapshot")
+            && let Ok(Some(label)) = request.selector()
+            && !label.starts_with("pane-")
+            && let Some(id) = self.pane_by_label(label)
+        {
+            request.params["id"] = json!(id.external());
+        }
         if matches!(
             request.method.as_str(),
             "tab.focus"
                 | "pane.focus"
                 | "app.focus"
                 | "component.open"
+                | "pane.move"
+                | "app.move"
                 | "pane.run"
                 | "pane.close"
                 | "workspace.mode"
@@ -150,16 +210,77 @@ impl State {
                 "workspace focus is temporarily unavailable",
             ));
         }
+        if matches!(
+            request.method.as_str(),
+            "tab.focus"
+                | "pane.focus"
+                | "app.focus"
+                | "pane.move"
+                | "app.move"
+                | "pane.run"
+                | "pane.close"
+                | "workspace.mode"
+                | "component.open"
+                | "component.connect"
+                | "component.disconnect"
+                | "component.scope"
+        ) {
+            self.schedule_save();
+        }
         match request.method.as_str() {
+            "session.save" => Ok(json!({"saved":self.api.session.as_ref().map(|info| &info.name)})),
+            "session.get" => Ok(json!(self.api.session)),
+            "session.detach" => {
+                if self.api.session.is_none() {
+                    return Err(RpcError::not_found("session"));
+                }
+                Ok(json!({"detached":self.detach_viewer()}))
+            }
+            "session.stop" | "session.delete" => {
+                let name = request.params["name"]
+                    .as_str()
+                    .ok_or_else(|| RpcError::invalid("session name required"))?;
+                if !self
+                    .api
+                    .session
+                    .as_ref()
+                    .is_some_and(|s| s.name.as_str() == name)
+                {
+                    return Err(RpcError::not_found("session"));
+                }
+                if request.method == "session.delete" {
+                    // A viewer may have arrived while the picker was prompting.
+                    if request.params["attached"].as_bool() != Some(self.attachment.is_some()) {
+                        return Err(RpcError::invalid("session changed, select it again"));
+                    }
+                    return Ok(json!({"deleted": name}));
+                }
+                Ok(json!({"stopping": name}))
+            }
             "ping" => Ok(json!({"version": 1})),
             "api.list" => Ok(json!([
                 {"method":"ping", "description":"Check the API version"},
                 {"method":"api.list", "description":"List API methods"},
+                {"method":"config.reload", "description":"Reload the running desktop's configuration"},
+                {"method":"session.save", "description":"Save this desktop to disk"},
+                {"method":"session.saved", "description":"List saved desktop names"},
+                {"method":"session.forget", "description":"Forget a stopped desktop by name"},
+                {"method":"session.list", "description":"List local named sessions"},
+                {"method":"session.create", "description":"Start a new local session"},
+                {"method":"session.open", "description":"Start or reuse a local session"},
+                {"method":"session.switch", "description":"Switch the viewer to a running local session"},
+                {"method":"session.detach", "description":"Disconnect the current local viewer"},
+                {"method":"session.stop", "description":"Stop this session by name"},
+                {"method":"session.delete", "description":"Stop this session and discard its checkpoint"},
+                {"method":"session.get", "description":"Inspect this named session, if any"},
                 {"method":"workspace.snapshot", "description":"Read the workspace"},
                 {"method":"tab.list", "description":"List tabs"},
                 {"method":"tab.get", "description":"Inspect a tab"},
                 {"method":"tab.focus", "description":"Focus a tab"},
-                {"method":"pane.run","description":"Launch argv in a new terminal tab"},
+                {"method":"pane.dismiss","description":"Discard the restart command in a restored pane"},
+                {"method":"pane.run","description":"Launch argv in a new pane, optionally in a numbered tab"},
+                {"method":"pane.move","description":"Move a pane to a numbered tab"},
+                {"method":"app.move","description":"Move an app and its pane to a numbered tab"},
                 {"method":"pane.capture","description":"Read the visible terminal screen"},
                 {"method":"pane.send","description":"Type text or press a named key in a pane"},
                 {"method":"pane.wait","description":"Check completion and exit status"},
@@ -244,8 +365,8 @@ impl State {
                 self.request_redraw();
                 Ok(json!({"focused": true}))
             }
-            "pane.run" | "pane.capture" | "pane.send" | "pane.wait" | "pane.close"
-            | "workspace.mode" => self.control(request),
+            "pane.move" | "app.move" | "pane.run" | "pane.dismiss" | "pane.capture"
+            | "pane.send" | "pane.wait" | "pane.close" | "workspace.mode" => self.control(request),
             "component.connect"
             | "component.disconnect"
             | "component.inputs"
@@ -306,18 +427,7 @@ impl State {
                 Ok(json!({"focused": true}))
             }
             "app.focus" => {
-                let app_id = request.numeric_id("app")?;
-                let surface = self
-                    .api
-                    .apps
-                    .iter()
-                    .find_map(|(surface, app)| {
-                        (app.id == app_id && surface.is_alive()).then(|| surface.clone())
-                    })
-                    .ok_or_else(|| RpcError::not_found("app"))?;
-                let pane = self
-                    .window_pane_id(&surface)
-                    .ok_or_else(|| RpcError::new(-32004, "app has no pane"))?;
+                let (pane, surface) = self.app_target(request)?;
                 self.api_focus_target(pane, Some(surface))?;
                 Ok(json!({"focused": true}))
             }
@@ -357,6 +467,22 @@ impl State {
         Ok(json!({"changed": changed}))
     }
 
+    fn app_target(&self, request: &Request) -> Result<(PaneId, WlSurface), RpcError> {
+        let app_id = request.numeric_id("app")?;
+        let surface = self
+            .api
+            .apps
+            .iter()
+            .find_map(|(surface, app)| {
+                (app.id == app_id && surface.is_alive()).then(|| surface.clone())
+            })
+            .ok_or_else(|| RpcError::not_found("app"))?;
+        let pane = self
+            .window_pane_id(&surface)
+            .ok_or_else(|| RpcError::new(-32004, "app has no pane"))?;
+        Ok((pane, surface))
+    }
+
     fn api_focus_target(
         &mut self,
         pane: PaneId,
@@ -370,6 +496,16 @@ impl State {
         if self.closing_panes.contains(&pane) {
             return Err(RpcError::new(-32000, "pane is closing"));
         }
+        let surface = surface.or_else(|| {
+            self.multiplexer
+                .as_ref()?
+                .pane(pane)
+                .filter(|p| p.is_dialog())?;
+            self.window_panes
+                .iter()
+                .rev()
+                .find_map(|(s, id)| (*id == pane).then(|| s.clone()))
+        });
         let window = surface
             .as_ref()
             .map(|surface| {

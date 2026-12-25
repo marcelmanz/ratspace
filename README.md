@@ -10,7 +10,7 @@ https://github.com/user-attachments/assets/17322a24-44d2-4594-90d7-ee144d222495
 
 ## Documentation
 
-- [Getting started](https://ratspace.io/docs/) · [Configuration](https://ratspace.io/docs/#configuration)
+- [Getting started](https://ratspace.io/docs/) · [Configuration](https://ratspace.io/docs/#configuration) · [Sessions](https://ratspace.io/docs/sessions.html)
 - [Components](https://ratspace.io/docs/components.html) · [Build a component](https://ratspace.io/docs/component-sdk.html)
 - [Workspace CLI](https://ratspace.io/docs/api.html) · [API reference](https://ratspace.io/docs/protocol.html)
 
