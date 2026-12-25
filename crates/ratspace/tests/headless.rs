@@ -38,6 +38,7 @@ impl Workspace {
             .env("XDG_CONFIG_HOME", home.path())
             .env("XDG_CONFIG_DIRS", home.path())
             .env("SHELL", "/bin/sh")
+            .env("XDG_SESSION_TYPE", "tty")
             .env_remove("XDG_RUNTIME_DIR")
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
@@ -105,6 +106,24 @@ fn until(mut ready: impl FnMut() -> bool) {
         assert!(Instant::now() < end, "timed out waiting for workspace");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn shells_advertise_wayland_even_when_started_from_a_tty() {
+    let host = Workspace::start();
+    host.cli(&[
+        "send",
+        "-b",
+        "pane-1",
+        "--submit",
+        r#"echo "$XDG_SESSION_TYPE/$ELECTRON_OZONE_PLATFORM_HINT""#,
+    ]);
+    until(|| {
+        host.cli(&["capture", "-b", "pane-1"])["text"]
+            .as_str()
+            .unwrap()
+            .contains("wayland/wayland")
+    });
 }
 
 #[test]
