@@ -69,7 +69,7 @@ under `[bindings.multiplexer]` and in any other modes you use.
 | <kbd>M</kbd> / <kbd>R</kbd> | Move or resize a pane |
 | <kbd>T</kbd> / <kbd>X</kbd> | Open or close a tab |
 | <kbd>1</kbd> to <kbd>9</kbd> | Switch to a tab or create it |
-| <kbd>Shift</kbd> + <kbd>1</kbd> to <kbd>9</kbd> | [Move the pane to a tab](api.md#group-windows-by-tab) and follow it |
+| <kbd>Shift</kbd> + <kbd>1</kbd> to <kbd>9</kbd> | Move the focused pane to a tab and follow it |
 | <kbd>Enter</kbd> | Switch between an app and its shell |
 | <kbd>W</kbd> | Close the app window |
 | <kbd>C</kbd> | Open the [component picker](components.md#open-a-component) |
@@ -77,6 +77,7 @@ under `[bindings.multiplexer]` and in any other modes you use.
 | <kbd>D</kbd> | Detach from a [named session](sessions.md) |
 
 When moving or resizing, use the arrow keys and press <kbd>Enter</kbd> to finish.
+You can also [group windows by tab](api.md#group-windows-by-tab) with scripts or app rules.
 
 ### Status bar
 

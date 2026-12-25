@@ -51,27 +51,45 @@ save the command and ask before running it again after a restart.
 
 ## Group windows by tab
 
-Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> to move a pane and its app
-to tab 3. Ratspace creates the tab if needed and follows the pane.
+Use a tab to keep related terminals and apps together. An app moves with
+the shell that launched it.
 
-Use `--tab` to group commands. Move a pane by label, pane ID or app ID.
+### Move a window with the keyboard
+
+Focus a pane and press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> to move it
+to tab 3 and follow it. Pick any number from 1 to 9. Ratspace creates the tab
+if needed.
+
+### Group panes from a script
+
+Give commands the same `--tab` number to start them together.
 
 ```sh
-ratspace run --tab 3 --label server -- python3 -m http.server
+ratspace run --tab 3 --label server -- python3 -m http.server --bind 127.0.0.1
 ratspace run --tab 3 -- sh
+```
+
+Move the server without restarting it. You can also use a [pane or app ID](#find-a-pane)
+instead of the label.
+
+```sh
 ratspace move server --tab 2
 ```
 
-To group new apps automatically, copy their `app_id` from `ratspace app list --json`
-into [ratspace.toml](./#configuration) and run `ratspace reload`.
+### Group apps automatically
+
+Find each app's Wayland `app_id` with `ratspace app list --json`. Map the
+exact IDs to tab numbers in [ratspace.toml](./#configuration).
 
 ```toml
 [window_groups]
 firefox = 2
-discord = 3
+discord = 2
 ```
 
-Rules apply to the first window opened from a shell. An explicit `--tab` takes priority.
+Run `ratspace reload`, then launch Firefox and Discord from separate shells.
+Both panes move to tab 2. Rules apply to the first window opened from each
+shell. An explicit `--tab` takes priority.
 
 ## Native components
 
