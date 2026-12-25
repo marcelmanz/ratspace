@@ -55,6 +55,7 @@ impl State {
             self.pane_repeat = None;
             self.forwarded_keys.clear();
         }
+        self.forward(crate::session::wire::Request::Focus(focused));
         let _ = self.display_handle.flush_clients();
     }
 
@@ -67,10 +68,15 @@ impl State {
 
     /// Apply a host lock change before resolving the next key for either client.
     pub(super) fn sync_host_caps_lock(&mut self) {
-        use smithay::input::keyboard::KeyboardTarget;
         let Some(caps) = self.host_locks.as_mut().and_then(HostLocks::before_press) else {
             return;
         };
+        self.forward(crate::session::wire::Request::CapsLock(caps));
+        self.apply_caps_lock(caps);
+    }
+
+    pub(super) fn apply_caps_lock(&mut self, caps: bool) {
+        use smithay::input::keyboard::KeyboardTarget;
         let Some(keyboard) = self.seat.get_keyboard() else {
             return;
         };

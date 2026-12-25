@@ -92,7 +92,7 @@ impl State {
                     "id": pane.external(), "tab": tab.map(|tab| &tab.id), "focused": focused,
                     "active": pane == active_pane, "pid": owner.process_id(),
                     "label": owner.label, "command": owner.command, "open": owner.is_open(), "component": owner.component_name(),
-                    "source_pane": owner.source().map(|id| id.external()),
+                    "dialog": owner.is_dialog(), "source_pane": owner.source().map(|id| id.external()),
                     "scope": owner.scope(),
                     "source_panes":owner.sources.iter().map(|id|id.external()).collect::<Vec<_>>(),
                     "component_ready": owner.component_frame().is_some(),
@@ -160,7 +160,13 @@ impl State {
         } else {
             "multiplexer"
         };
-        let mut snapshot = json!({"mode": mode});
+        let mut snapshot = json!({"mode": mode,"output":{
+            "width":self.output_size.0,"height":self.output_size.1,"headless":self.host.headless
+        }});
+        if let Some(session) = &self.api.session {
+            snapshot["session"] = json!(session.name);
+            snapshot["output"]["attached"] = json!(!self.detached());
+        }
         snapshot["tabs"] = Value::Array(tabs);
         snapshot["panes"] = Value::Array(panes);
         snapshot["apps"] = Value::Array(apps.into_iter().map(|(_, value)| value).collect());

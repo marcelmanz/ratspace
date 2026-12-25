@@ -1,4 +1,3 @@
-use ratatui::layout::Rect;
 use smithay::utils::{Buffer as BufferCoords, Rectangle};
 
 use crate::font::GlyphMask;
@@ -179,16 +178,6 @@ pub(super) fn damage_rectangles(
             )
         })
         .collect()
-}
-
-/// Returns the Ratatui cell dimensions for a physical output size.
-pub(super) fn cell_area(width: i32, height: i32, cell_width: usize, cell_height: usize) -> Rect {
-    Rect::new(
-        0,
-        0,
-        (width.max(1) as usize / cell_width).max(1) as u16,
-        (height.max(1) as usize / cell_height).max(1) as u16,
-    )
 }
 
 /// Adds an in-bounds row to a damage list once.

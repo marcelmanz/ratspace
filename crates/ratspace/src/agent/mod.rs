@@ -224,3 +224,57 @@ mod tests {
         assert_eq!(lookup(), None);
     }
 }
+
+/// Only persist the provider and an unambiguous thread ID. Never reuse flags,
+/// startup prompts or credentials from the agent's original command line.
+pub(crate) fn resume(pid: u32) -> Option<Vec<String>> {
+    let log = find(pid)?;
+    Some(log.resume_command())
+}
+
+impl SessionLog {
+    fn resume_command(&self) -> Vec<String> {
+        let (program, action) = match self.agent {
+            Agent::Codex => ("codex", "resume"),
+            Agent::Claude => ("claude", "--resume"),
+        };
+        let mut argv = vec![program.to_owned(), action.to_owned()];
+        if let Ok(path) = &self.path
+            && let Some(stem) = path.file_stem().and_then(OsStr::to_str)
+            && let Some(id) = stem.get(stem.len().saturating_sub(36)..)
+            && codex::uuid(id)
+        {
+            argv.push(id.to_owned());
+        }
+        argv
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::*;
+    #[test]
+    fn only_a_valid_id_can_extend_the_resume_command() {
+        let id = "019414d1-cd86-733d-a8fe-a1e387a05bd0";
+        let command = |agent, name: &str| {
+            SessionLog {
+                agent,
+                path: Ok(name.into()),
+            }
+            .resume_command()
+        };
+        assert_eq!(
+            command(Agent::Codex, &format!("rollout-2026-03-16-{id}.jsonl")),
+            ["codex", "resume", id]
+        );
+        assert_eq!(
+            command(Agent::Claude, &format!("{id}.jsonl")),
+            ["claude", "--resume", id]
+        );
+        assert_eq!(command(Agent::Codex, "--last.jsonl"), ["codex", "resume"]);
+        assert_eq!(
+            command(Agent::Claude, "other.jsonl"),
+            ["claude", "--resume"]
+        );
+    }
+}

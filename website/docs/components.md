@@ -1,17 +1,16 @@
 # Components
 
 Components are interactive panes. For example, you can connect Explorer to
-Preview to read files as you browse a project.
+Preview to read files as you browse a project. Built-in components ship with Ratspace.
 
 <div class="component-grid">
 <section>
 
 ## Open a component
 
-Focus a pane and press <kbd>Leader</kbd>+<kbd>C</kbd>. Choose a component with <kbd>Tab</kbd> and <kbd>Enter</kbd>,
-or click one. <kbd>Esc</kbd> closes the picker.
-
-The component opens beside your program, which keeps running.
+Press <kbd>Super</kbd>+<kbd>C</kbd> to open the picker. Search with <kbd>/</kbd>
+or browse with <kbd>j</kbd> and <kbd>k</kbd>. Press <kbd>Enter</kbd> or click a
+component to open it beside the focused pane.
 
 </section>
 
@@ -39,7 +38,7 @@ the workspace view stay open.
 
 [![Explorer showing Git changes in a project tree](../components/explorer.png)](../components/explorer.png)
 
-Press <kbd>Leader</kbd>+<kbd>E</kbd> to browse the terminal's current directory. Try `cd src` in
+Press <kbd>Super</kbd>+<kbd>E</kbd> to browse the terminal's current directory. Try `cd src` in
 the terminal. Explorer follows along. Press <kbd>c</kbd> to see changes and <kbd>d</kbd>
 to view a diff.
 
@@ -88,7 +87,7 @@ and the whole workspace. Press <kbd>Enter</kbd> on a row to focus its pane.
 
 [![Activity showing an approval request and build progress](../components/activity.png)](../components/activity.png)
 
-Press <kbd>Leader</kbd>+<kbd>A</kbd> to see which tasks need your attention. Activity shows
+Press <kbd>Super</kbd>+<kbd>A</kbd> to see which tasks need your attention. Activity shows
 [status reports](api.md#program-status) from programs, with blocked tasks first.
 
 </section>
@@ -108,7 +107,7 @@ For other tools, [report session totals](api.md#session-costs).
 
 [![Ports showing Python services listening on localhost](../components/ports.png)](../components/ports.png)
 
-Press <kbd>Leader</kbd>+<kbd>P</kbd> to see which ports a program uses. With Firefox in front,
+Press <kbd>Super</kbd>+<kbd>P</kbd> to see which ports a program uses. With Firefox in front,
 you'll see its connections. Switch to the terminal to see the shell's services.
 
 </section>
@@ -123,6 +122,13 @@ Press <kbd>r</kbd> to refresh the list.
 
 </section>
 </div>
+
+## Sessions
+
+[![Sessions showing live and saved desktops](../components/sessions.png)](../components/sessions.png)
+
+[Switch sessions](sessions.md#switch-sessions) without opening another window.
+Choose a detached desktop to reconnect or a saved one to restore its layout.
 
 ## Create a component
 

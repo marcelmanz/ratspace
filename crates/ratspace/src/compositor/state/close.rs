@@ -81,11 +81,42 @@ impl State {
             for window in windows {
                 window.send_close();
             }
+            // An idle client may never commit another frame to flush this request.
+            self.display_handle.flush_clients()?;
             Ok(())
         }
     }
 
     pub(super) fn forget_pane(&mut self, id: PaneId) -> Result<()> {
+        // A shell may exit on its own while a drag or selection is in progress.
+        self.schedule_save();
+        self.closing_panes.remove(&id);
+        self.terminal_visible_panes.remove(&id);
+        if self.dragged_pane == Some(id) || self.drag_target_pane == Some(id) {
+            self.dragged_pane = None;
+            self.drag_target_pane = None;
+            self.drag_preview_area = None;
+        }
+        if self
+            .resize_drag
+            .as_ref()
+            .is_some_and(|(pane, ..)| *pane == id)
+        {
+            self.resize_drag = None;
+        }
+        if self.selecting.is_some_and(|drag| drag.id == id) {
+            self.selecting = None;
+        }
+        if self
+            .terminal_mouse_button
+            .as_ref()
+            .is_some_and(|(pane, ..)| *pane == id)
+        {
+            self.terminal_mouse_button = None;
+        }
+        if let Some(renderer) = &mut self.terminal_renderer {
+            renderer.transfers.forget(id);
+        }
         self.space.handle = None;
         if self
             .space
@@ -123,15 +154,19 @@ impl State {
             }
         }
         let target = Target::Terminal(id);
-        if self.space.visible
+        if !self.detached()
+            && self.space.visible
             && self.space.transition.is_none()
+            && !self.animations.close.is_zero()
             && self.space_terminal_visible(id)
             && let Some(item) = self.space.item(&target)
             && let Some(pane) = self.multiplexer.as_ref().and_then(|mux| mux.pane(id))
+            && !pane.is_dialog()
             && let Some(exit) = super::super::renderer::PaneExit::capture(
                 pane,
                 self.space.geometry(item),
                 self.pane_style,
+                self.animations.close,
             )
         {
             self.space.exits.push(exit);
@@ -141,8 +176,6 @@ impl State {
     }
 
     pub(super) fn finish_close_pane(&mut self, pane_id: PaneId) -> Result<()> {
-        self.closing_panes.remove(&pane_id);
-        self.terminal_visible_panes.remove(&pane_id);
         let previous = self.multiplexer.as_ref().map(Multiplexer::active_pane_id);
         self.forget_pane(pane_id)?;
         self.begin_pane_animation();
@@ -155,29 +188,7 @@ impl State {
             return Ok(());
         };
         self.api.complete(pane_id, &pane, 130);
-        self.pty_reapers.push(pane.close());
-        if self.dragged_pane == Some(pane_id) {
-            self.dragged_pane = None;
-            self.drag_target_pane = None;
-            self.drag_preview_area = None;
-        }
-        if self
-            .resize_drag
-            .as_ref()
-            .is_some_and(|(id, ..)| *id == pane_id)
-        {
-            self.resize_drag = None;
-        }
-        if self.selecting.is_some_and(|drag| drag.id == pane_id) {
-            self.selecting = None;
-        }
-        if self
-            .terminal_mouse_button
-            .as_ref()
-            .is_some_and(|(id, ..)| *id == pane_id)
-        {
-            self.terminal_mouse_button = None;
-        }
+        self.pty_reapers.extend(pane.close());
         if self
             .multiplexer
             .as_ref()

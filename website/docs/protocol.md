@@ -13,9 +13,10 @@ Each Ratspace terminal has three environment variables.
 | `RATSPACE_SOCKET` | Socket for this desktop |
 | `RATSPACE_PANE` | ID of the calling pane |
 
-The CLI uses `--socket PATH`, then `RATSPACE_SOCKET`, then discovery in
-`$XDG_RUNTIME_DIR` or `/tmp`. Specify the socket if you run several desktops.
-With an explicit socket, pass the target pane ID too.
+Choose a desktop with `--session NAME` or `--socket PATH`. Either option
+overrides `RATSPACE_SOCKET` and ignores the inherited pane ID. Otherwise the
+CLI uses `RATSPACE_SOCKET` or discovers a single workspace in
+`$XDG_RUNTIME_DIR` or `/tmp`.
 
 > Keep the socket private. Anyone with access can read screens, send input
 > and run commands as your user.
@@ -31,6 +32,10 @@ The reply echoes the ID and includes either `result` or `error` with `code`
 and `message`. Only [event subscriptions](#events) keep the connection open.
 Ratspace doesn't accept batches or client notifications.
 
+For a temporary [headless desktop](sessions.md#run-without-a-display), run
+`ratspace --headless --json`. The first line contains `pid`, `socket`,
+`wayland_display`, `width` and `height`. Use `wayland_display` as `WAYLAND_DISPLAY` for apps.
+
 ## Workspace
 
 Use string IDs from the list methods. A tab number such as `"2"` also
@@ -40,14 +45,20 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | --- | --- | --- |
 | `ping` | None | API version |
 | `api.list` | None | Methods and descriptions |
-| `workspace.snapshot` | Optional pane `id` | View, tabs, panes and apps |
+| `config.reload` | None | Reload the connected desktop's config and return `{"reloaded":true}` |
+| `workspace.snapshot` | Optional pane `id` | View, output, tabs, panes and apps |
 | `workspace.mode` | `mode`, optional `fit` | Switch to `multiplexer` or `space` |
 | `tab.list`, `pane.list`, `app.list` | None | All matching objects |
 | `tab.get`, `pane.get`, `app.get` | Optional `id` | Selected object by default |
 | `tab.focus`, `pane.focus`, `app.focus` | `id` | Focus the target |
+| `pane.move`, `app.move` | `id`, positive integer `tab` | Move and focus the owning pane. Returns its `id` and tab number |
 | `pane.cwd` | `id` | Foreground job or shell directory, or `null` |
 | `timeline.list` | Optional pane `id` | Recent events, newest first |
 | `events.subscribe` | None | Snapshot and live updates |
+
+Snapshots include `output.width` and `output.height` in pixels. Named sessions
+also include the name in `session`. Check `output.attached` for a connected
+viewer, since `output.headless` stays true in named sessions.
 
 A filtered snapshot contains only the requested pane, its tab and its apps.
 A closed pane returns empty lists. If focus fails with `-32000`, exit Move
@@ -55,7 +66,8 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 - **Tabs** include `layout` and pane IDs. A tab number can be reused after closing it.
 - **Panes** report `active` for the selected pane and `focused` for terminal
-  keyboard input. `geometry` uses multiplexer cells.
+  keyboard input. `geometry` uses multiplexer cells. For a transient window,
+  `dialog` is true and `source_pane` identifies the parent pane.
 - **Apps** include the owning pane and client PID when available.
   `frontmost` identifies the top app. `hidden_by_terminal` means the shell covers it.
 - In Space, `space` includes position and size in world cells, stacking order
@@ -65,15 +77,20 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `pane.run` | `argv`, absolute `cwd`, optional `label` | New pane ID and label |
+| `pane.run` | `argv`, absolute `cwd`, optional `label`, `resume` and `tab` | New pane ID and label |
+| `pane.dismiss` | Pane `id` | Clear the stored command when declining a restart |
 | `pane.send` | `id`, either `key` or `text` with optional `submit` | Queue input |
 | `pane.capture` | `id` | Screen text and cursor when available |
 | `pane.wait` | `id` | Poll `done` and read `exit_code` on completion |
 | `pane.close` | `id` | Request closure |
 
-`pane.run` passes arguments directly to the executable. Labels must be unique
+`pane.run` passes arguments directly to the executable. Set `tab` to a positive
+integer to [group panes](api.md#group-windows-by-tab) in an existing or new tab.
+Omit it to create a new tab. Labels must be unique
 among running commands, at most 96 bytes and can't start with `pane-`.
-Ratspace retains the last 32 completed commands and up to 64 KiB of text each.
+Ratspace keeps up to 64 KiB of text for each of the last 32 completed commands in memory.
+Set `resume` to `true` in a named session to save the arguments in plain text and
+prompt before restarting the command. The default is `false`.
 
 A successful send means the input is queued. Components accept keys only.
 Capture reads text from terminals and components, never graphical pixels.
@@ -178,6 +195,35 @@ snapshot and a `changes` array. Here's one entry from a layout change.
 Changes cover workspaces, tabs, panes and apps. Updates name the changed
 fields. Snapshots exclude screen text. Changes within about 50 ms may merge.
 Reconnect after a disconnect for a fresh snapshot. There's no replay.
+
+## Named sessions
+
+Run [`ratspace open work --json`](sessions.md) and connect to the returned `socket`.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `session.list` | None | Running named sessions |
+| `session.get` | None | Connected session or `null` for an unnamed desktop |
+| `session.create` | `name`, optional `size` | New session, or an error if the name is taken |
+| `session.open` | `name`, optional `size` | Running session, restored desktop or new session |
+| `session.save` | None | Save the layout and return `{"saved":"work"}` |
+| `session.saved` | None | Array of names with checkpoints, including live sessions |
+| `session.forget` | `name` | Remove a stopped session's checkpoint and return `{"forgotten":"work"}` |
+| `session.switch` | `name` of a running session | `{"switching":"docs"}` once the target accepts the connection |
+| `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
+| `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
+| `session.delete` | `name` and expected `attached` boolean of the connected session | Stop the session, delete its layout and return `{"deleted":"work"}` |
+
+Session records include `name`, `pid`, `socket`, `wayland_display`, `width`, `height`
+and `attached`. Names are case-sensitive. Use 1 to 32 ASCII letters, digits,
+dots, underscores or hyphens, starting with a letter or digit. Pass `size`
+as a string such as `"1280x720"` when creating or restoring a session.
+
+- **Switch** from the current desktop to a running session without a viewer.
+  Call `session.open` first for a saved layout. The socket still controls the original desktop.
+- **Stop** replies before shutdown. A restarted session gets a new socket.
+- **Delete** only after confirmation. Use the socket you inspected and its
+  `attached` value. A mismatch cancels deletion. For stopped sessions, use `session.forget`.
 
 ## Display protocol
 

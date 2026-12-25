@@ -2,7 +2,7 @@
 
 use ratatui::layout::Rect;
 
-use super::{LayoutMode, Multiplexer, PaneId, SplitAxis};
+use super::{LayoutMode, Multiplexer, PaneId, SplitAxis, Tab};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PaneMove {
@@ -11,6 +11,101 @@ pub(crate) enum PaneMove {
 }
 
 impl Multiplexer {
+    pub(crate) fn tab_split(
+        &self,
+        index: usize,
+        grid: (u16, u16),
+        output: (i32, i32),
+    ) -> (PaneId, SplitAxis) {
+        let tab = &self.tabs[index];
+        let target = tab.active_pane;
+        let area = Rect::new(0, 0, grid.0, grid.1);
+        let bounds = tab
+            .arrange(area)
+            .into_iter()
+            .find_map(|(id, rect)| (id == target).then_some(rect))
+            .unwrap_or(area);
+        let axis = SplitAxis::for_pane(bounds, output, grid);
+        (target, axis)
+    }
+
+    /// Follow the focused pane to a numbered tab without spawning a new shell.
+    pub(crate) fn move_active_to_tab(
+        &mut self,
+        number: usize,
+        grid: (u16, u16),
+        output: (i32, i32),
+    ) -> bool {
+        self.move_to_tab(self.active_pane_id(), number, grid, output)
+    }
+
+    /// Keep focus on the original pane when a background program opens a window.
+    pub(crate) fn move_to_tab(
+        &mut self,
+        pane: PaneId,
+        number: usize,
+        grid: (u16, u16),
+        output: (i32, i32),
+    ) -> bool {
+        let Some(source) = self.tab_for_pane(pane) else {
+            return false;
+        };
+        let focused = self.active_pane_id();
+        if let Some(index) = self.numbered_tab(number) {
+            if index == source {
+                return false;
+            }
+            let (target, axis) = self.tab_split(index, grid, output);
+            if !self.move_beside(pane, target, axis) {
+                return false;
+            }
+        } else {
+            // The pane may have founded another tab that still exists. Reserve
+            // a fresh API ID for this tab, independently of its first member.
+            let mut tab = Tab::new(pane, number);
+            tab.id = self.next_id;
+            self.next_id.0 += 1;
+            self.insert_tab(tab, number);
+            self.finish_transfer(pane, source + usize::from(self.active_tab <= source));
+        }
+        if focused != pane {
+            self.select_pane_anywhere(focused);
+        }
+        true
+    }
+
+    /// Space drops and numbered shortcuts share the same transfer path.
+    pub(super) fn move_beside(&mut self, pane: PaneId, target: PaneId, axis: SplitAxis) -> bool {
+        let (Some(source), Some(dest)) = (self.tab_for_pane(pane), self.tab_for_pane(target))
+        else {
+            return false;
+        };
+        if source == dest || !self.tabs[dest].split(target, pane, axis) {
+            return false;
+        }
+        self.active_tab = dest;
+        self.finish_transfer(pane, source);
+        true
+    }
+
+    fn finish_transfer(&mut self, pane: PaneId, source: usize) {
+        let tab = &mut self.tabs[source];
+        let floating = tab.floating.contains(&pane);
+        let position = tab.floating_positions.remove(&pane);
+        let size = tab.floating_sizes.remove(&pane);
+        self.detach_pane(pane, source);
+        let dest = self.active_tab_mut();
+        if floating {
+            dest.floating.insert(pane);
+        }
+        if let Some(position) = position {
+            dest.floating_positions.insert(pane, position);
+        }
+        if let Some(size) = size {
+            dest.floating_sizes.insert(pane, size);
+        }
+    }
+
     pub(crate) fn pane_move(&self, area: Rect, axis: SplitAxis, delta: i16) -> Option<PaneMove> {
         if area.is_empty() || delta == 0 {
             return None;
@@ -82,7 +177,6 @@ impl Multiplexer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::multiplexer::Tab;
     use SplitAxis::{LeftRight, TopBottom};
 
     const AREA: Rect = Rect::new(0, 0, 120, 40);
@@ -92,10 +186,55 @@ mod tests {
         assert!(tab.layout.split(PaneId(0), PaneId(1), LeftRight));
         assert!(tab.layout.split(PaneId(1), PaneId(2), TopBottom));
         Multiplexer {
-            panes: Vec::new(),
+            panes: Default::default(),
+            next_id: PaneId(3),
             tabs: vec![tab],
             active_tab: 0,
         }
+    }
+
+    #[test]
+    fn numbered_transfers_keep_the_tab_order_and_floating_geometry() {
+        let mut mux = three_panes();
+        let pane = mux.active_pane_id();
+        mux.toggle_active_floating();
+        mux.move_floating_pane(pane, 10, 4);
+        mux.active_tab_mut().floating_sizes.insert(pane, (42, 18));
+        let transfer = |mux: &mut Multiplexer, n| mux.move_active_to_tab(n, (120, 40), (1200, 800));
+        assert!(!transfer(&mut mux, 1));
+        assert_eq!(mux.next_pane_id(), PaneId(3));
+        assert!(transfer(&mut mux, 7));
+        assert_eq!(mux.tabs[0].active_pane, PaneId(1));
+        assert!(mux.tabs[0].floating.is_empty());
+        assert!(mux.tabs[0].floating_positions.is_empty());
+        assert!(transfer(&mut mux, 3));
+        assert_eq!(mux.tabs().collect::<Vec<_>>(), [(0, "1"), (1, "3")]);
+        assert_eq!(mux.active_pane_id(), pane);
+        assert!(transfer(&mut mux, 1));
+        assert_eq!(mux.tabs.len(), 1);
+        assert_eq!(mux.active_pane_id(), pane);
+        assert!(mux.pane_is_floating(pane));
+        assert_eq!(mux.active_tab().floating_positions[&pane], (10, 4));
+        assert_eq!(mux.active_tab().floating_sizes[&pane], (42, 18));
+    }
+
+    #[test]
+    fn transferring_the_last_pane_to_a_later_tab_follows_its_new_index() {
+        let mut mux = three_panes();
+        let mut other = Tab::new(PaneId(3), 9);
+        other.mode = LayoutMode::Grid;
+        mux.tabs.push(other);
+        mux.next_id = PaneId(4);
+        for id in 0..3 {
+            mux.active_tab = 0;
+            assert_eq!(mux.active_pane_id(), PaneId(id));
+            assert!(mux.move_active_to_tab(9, (120, 40), (1200, 800)));
+            assert_eq!(mux.active_tab_number(), 9);
+            assert_eq!(mux.active_pane_id(), PaneId(id));
+        }
+        assert_eq!(mux.tabs.len(), 1);
+        assert_eq!(mux.layout_mode(), LayoutMode::Grid);
+        assert_eq!(mux.arrange(AREA).len(), 4);
     }
 
     #[test]

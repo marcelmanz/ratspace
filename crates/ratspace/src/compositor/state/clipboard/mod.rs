@@ -1,5 +1,6 @@
 //! The seat owns one clipboard shared by terminals and Wayland clients.
 mod transfer;
+mod viewer;
 
 use super::State;
 use crate::multiplexer::PaneId;
@@ -60,6 +61,7 @@ pub(super) struct Clipboard {
     // Keep the foreign Wayland display alive until the worker has joined.
     backend: Option<Rc<RefCell<WinitGraphicsBackend<GlesRenderer>>>>,
     host_focused: bool,
+    viewer: bool,
 }
 
 impl Clipboard {
@@ -73,7 +75,9 @@ impl Clipboard {
             .insert_source(receiver, |event, _, state| match event {
                 channel::Event::Msg(Message::Paste(id, text)) => state.paste_text(id, &text),
                 channel::Event::Msg(Message::Export(generation))
-                    if state.clipboard.host_focused && state.clipboard.generation == generation =>
+                    if !state.viewing_session()
+                        && state.clipboard.host_focused
+                        && state.clipboard.generation == generation =>
                 {
                     state.read_client(Destination::Host)
                 }
@@ -89,6 +93,7 @@ impl Clipboard {
             sender,
             backend: None,
             host_focused: false,
+            viewer: false,
         })
     }
 }
@@ -124,11 +129,22 @@ impl State {
         drop(window);
         self.clipboard.backend = Some(backend);
         self.clipboard.worker.install(provider);
+        self.forward(crate::session::wire::Request::Clipboard);
+        self.forward(crate::session::wire::Request::Focus(focused));
         self.clipboard_focus(focused);
     }
 
+    pub(super) fn host_clipboard_focus(&self) -> Option<bool> {
+        self.clipboard
+            .backend
+            .as_ref()
+            .map(|_| self.clipboard.host_focused)
+    }
+
     pub(super) fn clipboard_focus(&mut self, focused: bool) {
-        if self.clipboard.backend.is_none() || self.clipboard.host_focused == focused {
+        if (self.clipboard.backend.is_none() && !self.clipboard.viewer)
+            || self.clipboard.host_focused == focused
+        {
             return;
         }
         self.clipboard.host_focused = focused;
@@ -204,6 +220,7 @@ impl State {
 
     fn paste_text(&mut self, id: PaneId, text: &str) {
         if text.is_empty()
+            || self.viewing_session()
             || self.focused_pane_id() != Some(id)
             || (self.clipboard.backend.is_some() && !self.clipboard.host_focused)
         {
@@ -245,7 +262,10 @@ impl SelectionHandler for State {
         }
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         self.clipboard.client_type = source.and_then(|source| preferred_type(&source.mime_types()));
-        if self.clipboard.host_focused && self.clipboard.client_type.is_some() {
+        if !self.viewing_session()
+            && self.clipboard.host_focused
+            && self.clipboard.client_type.is_some()
+        {
             // Smithay installs the new selection after returning from this callback.
             let _ = self
                 .clipboard
@@ -266,7 +286,7 @@ impl SelectionHandler for State {
             return;
         }
         let input = match offer {
-            Offer::Host if self.clipboard.host_focused => Input::Host,
+            Offer::Host if !self.viewing_session() && self.clipboard.host_focused => Input::Host,
             Offer::Host => return,
             Offer::Text(text) => Input::Text(text.clone()),
         };

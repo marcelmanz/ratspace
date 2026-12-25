@@ -208,12 +208,23 @@ impl State {
             ButtonState, Event, InputEvent, KeyboardKeyEvent, PointerButtonEvent,
         };
 
+        if self.viewer.is_some() {
+            if let InputEvent::Keyboard { event } = event {
+                return self.process_key(
+                    event.key_code(),
+                    event.state(),
+                    event.time() as u32,
+                    allow_vt_switch,
+                );
+            }
+            self.forward_pointer(event);
+            return None;
+        }
         if self.idle() && !matches!(&event, InputEvent::Keyboard { .. }) {
             return None;
         }
         if !self.idle()
-            && (matches!(&event, InputEvent::Keyboard { event, .. } if event.state() == KeyState::Pressed)
-                || matches!(&event, InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed))
+            && matches!(&event, InputEvent::PointerButton { event } if event.state() == ButtonState::Pressed)
         {
             self.dismiss_splash();
         }
@@ -251,13 +262,18 @@ impl State {
         time: u32,
         allow_vt_switch: bool,
     ) -> Option<u8> {
+        use crossterm::event::KeyCode;
+
+        if self.viewer.is_some() {
+            return self.forward_key(key_code, key_state, time, allow_vt_switch);
+        }
         let serial = SERIAL_COUNTER.next_serial();
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         // Defer focus changes until Smithay finishes dispatching the key event.
         let mut component = None;
         let mut binding_action = None;
         let mut vt_switch = None;
-        let mut idle_key = None;
+        let mut splash_key = None;
         keyboard.input::<(), _>(
             self,
             key_code,
@@ -266,7 +282,7 @@ impl State {
             time,
             |state, modifiers, sym| {
                 let held = compositor_input::held_modifiers(modifiers);
-                let down = held.contains(state.multiplexer_bindings.leader);
+                let down = held.contains(state.bindings.multiplexer.leader);
                 let was_down = state.leader_pressed_at.is_some();
                 if key_state == KeyState::Released
                     && state.bar_key.is_some_and(|(key, _)| key == key_code)
@@ -278,7 +294,7 @@ impl State {
                     let key = sym
                         .raw_latin_sym_or_raw_current_sym()
                         .and_then(compositor_input::crossterm_key);
-                    if let Some(binding) = state.multiplexer_bindings.keys.iter().find(|binding| {
+                    if let Some(binding) = state.bindings.multiplexer.keys.iter().find(|binding| {
                         binding.action == MultiplexerAction::ShowBar
                             && compositor_input::key_modifier(binding.key).is_none()
                             && Some(binding.key) == key
@@ -288,7 +304,7 @@ impl State {
                         bar_key_pressed = true;
                     }
                 }
-                let show_status = state.multiplexer_bindings.keys.iter().any(|binding| {
+                let show_status = state.bindings.multiplexer.keys.iter().any(|binding| {
                     binding.action == MultiplexerAction::ShowBar
                         && compositor_input::key_modifier(binding.key)
                             .is_some_and(|modifier| held.contains(binding.modifiers | modifier))
@@ -371,11 +387,31 @@ impl State {
                     vt_switch = Some(vt);
                     return FilterResult::Intercept(());
                 }
-                if state.idle() {
-                    idle_key = sym
+                // Detach must also work on the empty-session splash and in modal tools.
+                if state.attachment.is_some()
+                    && let Some(key) = sym
+                        .raw_latin_sym_or_raw_current_sym()
+                        .and_then(compositor_input::crossterm_key)
+                    && state.bindings.multiplexer.keys.iter().any(|b| {
+                        b.action == MultiplexerAction::Detach && b.key == key && b.modifiers == held
+                    })
+                {
+                    binding_action = Some(MultiplexerAction::Detach);
+                    return FilterResult::Intercept(());
+                }
+                if state.splash.is_some() {
+                    let key = sym
                         .raw_latin_sym_or_raw_current_sym()
                         .and_then(compositor_input::crossterm_key);
-                    return FilterResult::Intercept(());
+                    // The startup shell is already running. Let other keys reach it.
+                    if state.idle()
+                        || (held.is_empty()
+                            && matches!(key, Some(KeyCode::Enter | KeyCode::Char('q'))))
+                    {
+                        splash_key = key;
+                        return FilterResult::Intercept(());
+                    }
+                    state.dismiss_splash();
                 }
                 if symbol.is_modifier_key() || state.exclusive_layer().is_some() {
                     state.forwarded_keys.insert(key_code);
@@ -386,22 +422,25 @@ impl State {
                     let binding_sym = sym.raw_latin_sym_or_raw_current_sym()?;
                     let binding_key = compositor_input::crossterm_key(binding_sym)?;
                     let bindings = state
-                        .space_bindings
+                        .bindings
+                        .space
                         .keys
                         .iter()
                         .filter(|_| state.space.visible)
-                        .chain(&state.multiplexer_bindings.keys);
+                        .chain(&state.bindings.multiplexer.keys);
                     if let Some(mode) = state.pane_mode {
                         let modal = match mode {
-                            PaneMode::Move => &state.move_bindings,
-                            PaneMode::Resize => &state.resize_bindings,
+                            PaneMode::Move => &state.bindings.movement,
+                            PaneMode::Resize => &state.bindings.resize,
                         };
                         return mode.action(binding_key, event.modifiers, bindings, modal);
                     }
                     bindings
-                        .chain(&state.terminal_bindings)
+                        .chain(&state.bindings.terminal)
                         .find(|binding| {
-                            binding.key == binding_key && binding.modifiers == event.modifiers
+                            binding.action != MultiplexerAction::Detach
+                                && binding.key == binding_key
+                                && binding.modifiers == event.modifiers
                         })
                         .map(|binding| {
                             component = binding.component.clone();
@@ -455,17 +494,17 @@ impl State {
             },
         );
 
-        if self.idle() {
-            use crossterm::event::KeyCode;
-            match idle_key {
-                Some(KeyCode::Enter) => {
+        if self.splash.is_some() && binding_action.is_none() {
+            match splash_key {
+                Some(KeyCode::Enter) if self.idle() => {
                     if let Err(error) = self.create_tab() {
                         self.stop_with_error(error);
                     }
                 }
+                Some(KeyCode::Enter) => self.dismiss_splash(),
                 Some(KeyCode::Char('q')) => {
-                    self.shell_closed = true;
-                    self.loop_signal.stop();
+                    self.shell_closed = self.idle();
+                    self.stop();
                 }
                 _ => {}
             }
@@ -484,6 +523,10 @@ impl State {
                 )
             );
         match binding_action {
+            Some(MultiplexerAction::Detach) => {
+                self.detach_viewer();
+                return None;
+            }
             Some(MultiplexerAction::Copy) => self.copy_selection(),
             Some(MultiplexerAction::Paste) => self.paste_selection(),
             Some(MultiplexerAction::ToggleSpace) => {
@@ -522,12 +565,6 @@ impl State {
                     && let Err(error) = self.control_space_camera(action)
                 {
                     self.stop_with_error(error.context("move space camera"));
-                }
-            }
-            Some(action) if action.tab_number().is_some() => {
-                match self.select_numbered_tab(action.tab_number().unwrap()) {
-                    Ok(changed) => numbered_tab_changed = changed,
-                    Err(error) => self.stop_with_error(error.context("select tab")),
                 }
             }
             Some(MultiplexerAction::ResetView) => {
@@ -570,6 +607,12 @@ impl State {
                 }
             }
             Some(MultiplexerAction::CloseWindow) => self.close_focused_window(),
+            Some(MultiplexerAction::ToggleTerminalFocus)
+                if self
+                    .multiplexer
+                    .as_ref()
+                    .and_then(Multiplexer::active_pane)
+                    .is_some_and(|p| p.is_dialog()) => {}
             Some(MultiplexerAction::ToggleTerminalFocus) => {
                 if self.space.visible {
                     let target = if matches!(self.space.focus, Some(super::space::Target::App(_))) {
@@ -663,7 +706,19 @@ impl State {
                     self.stop_with_error(error.context("change terminal font size"));
                 }
             }
-            _ => {}
+            Some(action) => {
+                if let Some(number) = action.move_to_tab_number() {
+                    if let Err(error) = self.move_pane_to_tab(number) {
+                        self.stop_with_error(error.context("move pane to tab"));
+                    }
+                } else if let Some(number) = action.tab_number() {
+                    match self.select_numbered_tab(number) {
+                        Ok(changed) => numbered_tab_changed = changed,
+                        Err(error) => self.stop_with_error(error.context("select tab")),
+                    }
+                }
+            }
+            None => {}
         }
         if self.shell_closed {
             return vt_switch;
@@ -752,6 +807,7 @@ impl State {
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         let layer = self.exclusive_layer();
         self.layer_focus = layer.clone();
+        self.release_popup_grab(layer.as_ref().or(surface.as_ref()));
         keyboard.set_focus(
             self,
             layer.or_else(|| surface.clone()),
