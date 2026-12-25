@@ -226,8 +226,14 @@ pub(crate) enum Save {
     Shutdown,
 }
 
+enum Operation {
+    Save(Desktop),
+    Shutdown(Desktop),
+    Delete,
+}
+
 struct Job {
-    desktop: Desktop,
+    operation: Operation,
     reply: Option<SyncSender<Result<()>>>,
 }
 
@@ -256,8 +262,26 @@ impl Writer {
             .name("session-save".into())
             .spawn(move || {
                 let mut previous = None;
+                // Keep the lock and drain any racing saves until the host exits.
+                // Nothing may recreate the checkpoint after a successful delete.
+                let mut deleted = false;
                 for job in rx {
-                    let result = write(&path, job.desktop, &mut previous);
+                    let result = match job.operation {
+                        Operation::Shutdown(_) if deleted => Ok(()),
+                        _ if deleted => Err(anyhow::anyhow!("session was deleted")),
+                        Operation::Save(desktop) | Operation::Shutdown(desktop) => {
+                            write(&path, desktop, &mut previous)
+                        }
+                        Operation::Delete => {
+                            let result = match fs::remove_file(&path) {
+                                Ok(()) => Ok(()),
+                                Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+                                Err(e) => Err(e).context("delete checkpoint"),
+                            };
+                            deleted = result.is_ok();
+                            result
+                        }
+                    };
                     if let Some(reply) = job.reply {
                         let _ = reply.send(result);
                     } else if let Err(e) = result {
@@ -286,7 +310,7 @@ impl Writer {
             let (reply, result) = mpsc::sync_channel(1);
             self.tx
                 .send(Job {
-                    desktop,
+                    operation: Operation::Shutdown(desktop),
                     reply: Some(reply),
                 })
                 .context("checkpoint writer stopped")?;
@@ -296,8 +320,22 @@ impl Writer {
             Save::Requested(reply) => Some(reply),
             _ => None,
         };
-        match self.tx.try_send(Job { desktop, reply }) {
-            Ok(()) => self.due = None,
+        self.enqueue(Operation::Save(desktop), reply)
+    }
+
+    pub fn delete(&mut self, reply: SyncSender<Result<()>>) -> Result<()> {
+        self.enqueue(Operation::Delete, Some(reply))
+    }
+
+    fn enqueue(
+        &mut self,
+        operation: Operation,
+        reply: Option<SyncSender<Result<()>>>,
+    ) -> Result<()> {
+        let saving = matches!(operation, Operation::Save(_));
+        match self.tx.try_send(Job { operation, reply }) {
+            Ok(()) if saving => self.due = None,
+            Ok(()) => (),
             Err(TrySendError::Full(job)) => {
                 self.due = None;
                 self.schedule();

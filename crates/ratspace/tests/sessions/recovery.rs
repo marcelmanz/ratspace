@@ -408,6 +408,43 @@ fn save_repairs_a_checkpoint_changed_outside_the_host() {
 }
 
 #[test]
+fn delete_validates_the_live_host_and_does_not_save_on_shutdown() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let socket = info["socket"].as_str().unwrap();
+    let delete = |params| {
+        super::request(
+            super::UnixStream::connect(socket).unwrap(),
+            "session.delete",
+            &params,
+        )
+        .map(|r| r.0)
+    };
+    home.run(&["session", "save", "work"]);
+    assert!(delete(json!({"name":"other","attached":false})).is_err());
+    assert!(delete(json!({"name":"work"})).is_err());
+    assert!(delete(json!({"name":"work","attached":true})).is_err());
+    let path = home.checkpoint();
+    assert!(path.exists());
+
+    // A failed deletion must leave a usable host with a functioning writer.
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    let target = json!({"name":"work","attached":false});
+    assert!(delete(target.clone()).is_err());
+    fs::remove_dir(&path).unwrap();
+    home.run(&["session", "save", "work"]);
+    assert!(path.is_file());
+
+    assert_eq!(delete(target).unwrap(), json!({"deleted":"work"}));
+    until(|| home.run(&["session", "list"]) == json!([]));
+    assert!(!path.exists());
+    assert_eq!(home.run(&["session", "saved"]), json!([]));
+    let fresh = home.run(&["session", "create", "work"]);
+    assert_ne!(fresh["socket"], socket);
+}
+
+#[test]
 fn failed_save_does_not_acknowledge_a_stop_or_lose_the_session() {
     let home = Home::new();
     let info = home.run(&["open", "work"]);

@@ -117,8 +117,17 @@ impl State {
                         }
                         server::Transport::Checkpoint(reply) => {
                             state.api_request(&mut request).and_then(|value| {
-                                state
-                                    .save_desktop(crate::session::store::Save::Requested(reply))?;
+                                if request.method == "session.delete" {
+                                    state
+                                        .checkpoints
+                                        .as_mut()
+                                        .context("missing session")?
+                                        .delete(reply)?;
+                                } else {
+                                    state.save_desktop(crate::session::store::Save::Requested(
+                                        reply,
+                                    ))?;
+                                }
                                 Ok(value)
                             })
                         }
@@ -214,7 +223,7 @@ impl State {
                 }
                 Ok(json!({"detached":self.detach_viewer()}))
             }
-            "session.stop" => {
+            "session.stop" | "session.delete" => {
                 let name = request.params["name"]
                     .as_str()
                     .ok_or_else(|| RpcError::invalid("session name required"))?;
@@ -225,6 +234,13 @@ impl State {
                     .is_some_and(|s| s.name.as_str() == name)
                 {
                     return Err(RpcError::not_found("session"));
+                }
+                if request.method == "session.delete" {
+                    // A viewer may have arrived while the picker was prompting.
+                    if request.params["attached"].as_bool() != Some(self.attachment.is_some()) {
+                        return Err(RpcError::invalid("session changed, select it again"));
+                    }
+                    return Ok(json!({"deleted": name}));
                 }
                 Ok(json!({"stopping": name}))
             }
@@ -241,6 +257,7 @@ impl State {
                 {"method":"session.switch", "description":"Switch the viewer to a running local session"},
                 {"method":"session.detach", "description":"Disconnect the current local viewer"},
                 {"method":"session.stop", "description":"Stop this session by name"},
+                {"method":"session.delete", "description":"Stop this session and discard its checkpoint"},
                 {"method":"session.get", "description":"Inspect this named session, if any"},
                 {"method":"workspace.snapshot", "description":"Read the workspace"},
                 {"method":"tab.list", "description":"List tabs"},

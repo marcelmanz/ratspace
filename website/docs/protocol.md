@@ -54,6 +54,7 @@ Connect to the returned `socket` to manage sessions on the same machine.
 | `session.switch` | `name` of a running session | `{"switching":"docs"}` once the destination accepts the connection and the handoff is requested |
 | `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
 | `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
+| `session.delete` | `name` and expected `attached` boolean of the connected session | Deletes the checkpoint and shuts down the session. Returns `{"deleted":"work"}` |
 
 Session records contain `name`, `pid`, `socket`, `wayland_display`, `width`, `height`
 and `attached`. The size follows the viewer. Names are case-sensitive and use 1 to 32 ASCII letters, digits,
@@ -67,6 +68,9 @@ The API socket still addresses the original desktop after a switch.
 To switch to a [saved desktop](sessions.md#restore-after-a-restart), call
 `session.open` first. Each new host gets fresh sockets, even when reusing a name.
 `session.stop` replies before shutdown. The CLI waits for cleanup.
+For permanent deletion, confirm with the user and send `session.delete` to the
+specific socket you inspected. It rejects a change in attachment status.
+Use `session.forget` for a stopped session.
 
 ## Workspace
 

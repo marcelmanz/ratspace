@@ -157,10 +157,18 @@ fn read_request(mut stream: &UnixStream) -> Result<Request, Response> {
     Ok(request)
 }
 
+fn write_response(writer: &mut impl Write, response: &Response) -> Result<()> {
+    serde_json::to_writer(&mut *writer, response)?;
+    writer.write_all(b"\n")?;
+    writer.flush()?;
+    Ok(())
+}
+
 fn serve(stream: UnixStream, sender: channel::Sender<Dispatch>) -> Result<()> {
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
     let mut events = None;
     let mut stop = false;
+    let mut delete = false;
     let response = match read_request(&stream) {
         Ok(request)
             if matches!(
@@ -176,25 +184,34 @@ fn serve(stream: UnixStream, sender: channel::Sender<Dispatch>) -> Result<()> {
         }
         Ok(request) => {
             stop = request.method == "session.stop";
+            delete = request.method == "session.delete";
             dispatch(request, &sender, &mut events)?
         }
         Err(response) => response,
     };
     let mut writer = BufWriter::new(&stream);
-    serde_json::to_writer(&mut writer, &response)?;
-    writer.write_all(b"\n")?;
-    writer.flush()?;
-    // Only shut down after the compositor validated the target and the
-    // acknowledgement reached the socket. Never race exit against the reply.
-    if stop && response.error.is_none() {
+    let sent = write_response(&mut writer, &response);
+    // A normal stop requires an acknowledgement. Once deletion has committed,
+    // the host must exit even if the requesting picker has disconnected.
+    if response.error.is_none() && (delete || (stop && sent.is_ok())) {
         let _ = sender.send(Dispatch::Stop);
     }
+    sent?;
     if response.error.is_none()
         && let Some(events) = events
     {
         events.forward(&stream, writer)?;
     }
     Ok(())
+}
+
+fn wait_for_reply<T>(rx: mpsc::Receiver<T>, deadline: Option<Instant>) -> Option<T> {
+    match deadline {
+        Some(end) => rx
+            .recv_timeout(end.saturating_duration_since(Instant::now()))
+            .ok(),
+        None => rx.recv().ok(),
+    }
 }
 
 fn dispatch(
@@ -204,8 +221,9 @@ fn dispatch(
 ) -> Result<Response> {
     let deadline = Instant::now() + REQUEST_TIMEOUT;
     let mut checkpoint = None;
+    let delete = request.method == "session.delete";
     let transport = match request.method.as_str() {
-        "session.save" | "session.stop" => {
+        "session.save" | "session.stop" | "session.delete" => {
             let (reply, result) = mpsc::sync_channel(1);
             checkpoint = Some(result);
             Transport::Checkpoint(reply)
@@ -230,19 +248,19 @@ fn dispatch(
             transport,
         }))
         .map_err(|_| anyhow::anyhow!("compositor unavailable"))?;
-    let remaining = || deadline.saturating_duration_since(Instant::now());
-    let response = receiver
-        .recv_timeout(remaining())
-        .context("compositor did not respond")?;
+    // The compositor rejects expired requests before dispatch. Once accepted,
+    // a delete must finish even if the client drops its socket mid-request.
+    let timeout = (!delete).then_some(deadline);
+    let response = wait_for_reply(receiver, timeout).context("compositor did not respond")?;
     // Only the calling client waits for the durable write. A timeout or write
     // error must never turn a stop request into an unacknowledged shutdown.
     if response.error.is_none()
         && let Some(result) = checkpoint
     {
-        match result.recv_timeout(remaining()) {
-            Ok(Ok(())) => (),
-            Ok(Err(e)) => return Ok(Response::error(response.id, -32000, e.to_string())),
-            Err(_) => {
+        match wait_for_reply(result, timeout) {
+            Some(Ok(())) => (),
+            Some(Err(e)) => return Ok(Response::error(response.id, -32000, e.to_string())),
+            None => {
                 return Ok(Response::error(
                     response.id,
                     -32000,
