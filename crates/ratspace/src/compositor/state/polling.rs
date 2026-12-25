@@ -86,6 +86,7 @@ impl State {
             .as_ref()
             .into_iter()
             .flat_map(Multiplexer::panes)
+            .filter(|(_, pane)| !pane.is_dialog())
             .map(|(id, pane)| (id, pane.component_name().is_some()))
             .collect();
         let count = pane_ids.len();

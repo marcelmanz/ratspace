@@ -172,7 +172,7 @@ impl State {
                 .and_then(|mux| mux.pane_mut(id))
                 .context("component unavailable")?;
             self.pty_reapers
-                .push(std::mem::replace(current, next).close());
+                .extend(std::mem::replace(current, next).close());
             if let Some(renderer) = &mut self.terminal_renderer {
                 renderer.transfers.forget(id);
             }

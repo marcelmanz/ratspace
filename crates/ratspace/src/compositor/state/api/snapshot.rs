@@ -92,7 +92,7 @@ impl State {
                     "id": pane.external(), "tab": tab.map(|tab| &tab.id), "focused": focused,
                     "active": pane == active_pane, "pid": owner.process_id(),
                     "label": owner.label, "command": owner.command, "open": owner.is_open(), "component": owner.component_name(),
-                    "source_pane": owner.source().map(|id| id.external()),
+                    "dialog": owner.is_dialog(), "source_pane": owner.source().map(|id| id.external()),
                     "scope": owner.scope(),
                     "source_panes":owner.sources.iter().map(|id|id.external()).collect::<Vec<_>>(),
                     "component_ready": owner.component_frame().is_some(),

@@ -646,9 +646,18 @@ impl Multiplexer {
 
     /// Adds a pane along the selected axis and focuses it.
     pub(crate) fn split_active(&mut self, pane: Pane, axis: SplitAxis) -> Option<PaneId> {
+        self.split_beside(self.active_pane_id(), pane, axis)
+    }
+
+    pub(crate) fn split_beside(
+        &mut self,
+        target: PaneId,
+        pane: Pane,
+        axis: SplitAxis,
+    ) -> Option<PaneId> {
         let new_id = self.next_pane_id();
-        let target = self.active_pane_id();
-        if !self.active_tab_mut().split(target, new_id, axis) {
+        let tab = self.tab_for_pane(target)?;
+        if !self.tabs[tab].split(target, new_id, axis) {
             return None;
         }
         self.insert_pane(pane);

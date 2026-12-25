@@ -27,7 +27,10 @@ use smithay::{
         dmabuf::DmabufState,
         output::OutputManagerState,
         selection::data_device::DataDeviceState,
-        shell::{wlr_layer::WlrLayerShellState, xdg::XdgShellState},
+        shell::{
+            wlr_layer::WlrLayerShellState,
+            xdg::{ToplevelSurface, XdgShellState},
+        },
         shm::ShmState,
         viewporter::ViewporterState,
     },
@@ -61,6 +64,7 @@ mod reload;
 pub(super) mod space;
 mod space_input;
 mod terminal_pointer;
+mod toplevel;
 mod touchpad;
 pub(in crate::compositor) mod view;
 mod windows;
@@ -115,6 +119,7 @@ pub(crate) struct State {
     keyboards: Vec<smithay::reexports::input::Device>,
     /// XDG shell global used by native Wayland application windows.
     xdg_shell_state: XdgShellState,
+    pending_toplevels: Vec<ToplevelSurface>,
     layer_shell_state: WlrLayerShellState,
     popups: PopupManager,
     popup_grab: Option<smithay::desktop::PopupGrab<Self>>,
@@ -391,6 +396,7 @@ impl State {
             #[cfg(feature = "tty")]
             keyboards: Vec::new(),
             xdg_shell_state,
+            pending_toplevels: Vec::new(),
             layer_shell_state,
             popups: PopupManager::default(),
             popup_grab: None,

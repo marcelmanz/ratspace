@@ -485,6 +485,16 @@ impl State {
         if self.closing_panes.contains(&pane) {
             return Err(RpcError::new(-32000, "pane is closing"));
         }
+        let surface = surface.or_else(|| {
+            self.multiplexer
+                .as_ref()?
+                .pane(pane)
+                .filter(|p| p.is_dialog())?;
+            self.window_panes
+                .iter()
+                .rev()
+                .find_map(|(s, id)| (*id == pane).then(|| s.clone()))
+        });
         let window = surface
             .as_ref()
             .map(|surface| {

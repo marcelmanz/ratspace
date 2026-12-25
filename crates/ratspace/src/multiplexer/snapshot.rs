@@ -52,7 +52,7 @@ impl Multiplexer {
         let mut active_tab = self.active_tab;
         let mut panes = Vec::new();
         for (id, pane) in self.panes() {
-            if matches!(pane.component_name(), Some("picker" | "sessions")) {
+            if pane.is_dialog() || matches!(pane.component_name(), Some("picker" | "sessions")) {
                 for tab in &mut tabs {
                     if tab.layout.remove(id) {
                         tab.resized_layout = None;

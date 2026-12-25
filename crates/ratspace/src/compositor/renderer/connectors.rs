@@ -304,7 +304,7 @@ pub(super) fn draw_space(
         };
         let Some(pane) = mux.pane(id) else { continue };
         for &source in &pane.sources {
-            if hidden.contains(&id) || mux.pane(source).is_none() {
+            if (hidden.contains(&id) && !pane.is_dialog()) || mux.pane(source).is_none() {
                 continue;
             }
             let Some(parent) = space.item(&Target::Terminal(source)) else {

@@ -607,6 +607,12 @@ impl State {
                 }
             }
             Some(MultiplexerAction::CloseWindow) => self.close_focused_window(),
+            Some(MultiplexerAction::ToggleTerminalFocus)
+                if self
+                    .multiplexer
+                    .as_ref()
+                    .and_then(Multiplexer::active_pane)
+                    .is_some_and(|p| p.is_dialog()) => {}
             Some(MultiplexerAction::ToggleTerminalFocus) => {
                 if self.space.visible {
                     let target = if matches!(self.space.focus, Some(super::space::Target::App(_))) {

@@ -4,7 +4,6 @@ use smithay::{
     backend::allocator::dmabuf::Dmabuf,
     delegate_compositor, delegate_cursor_shape, delegate_data_device, delegate_dmabuf,
     delegate_output, delegate_seat, delegate_shm, delegate_viewporter, delegate_xdg_shell,
-    desktop::Window,
     input::{Seat, SeatHandler, SeatState},
     reexports::wayland_server::{
         Client, Resource,
@@ -27,33 +26,9 @@ use smithay::{
     },
 };
 
-use crate::multiplexer::Multiplexer;
+use crate::multiplexer::Pane;
 
 use super::State;
-
-impl State {
-    /// Find the shell that launched a Wayland client by walking its process ancestry.
-    fn pane_for_process(&self, mut pid: u32) -> Option<crate::multiplexer::PaneId> {
-        let mux = self.multiplexer.as_ref()?;
-        while pid > 1 {
-            if let Some(pane) = mux
-                .pane_ids()
-                .find(|id| mux.pane(*id).and_then(|pane| pane.process_id()) == Some(pid))
-            {
-                return Some(pane);
-            }
-            let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-            let parent = status
-                .lines()
-                .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<u32>().ok())?;
-            if parent == pid {
-                break;
-            }
-            pid = parent;
-        }
-        None
-    }
-}
 
 /// Releases client buffer resources when their Wayland buffers are destroyed.
 impl BufferHandler for State {
@@ -73,6 +48,14 @@ impl CompositorHandler for State {
     fn commit(&mut self, surface: &WlSurface) {
         smithay::backend::renderer::utils::on_commit_buffer_handler::<Self>(surface);
         self.commit_layer(surface);
+        if let Some(i) = self
+            .pending_toplevels
+            .iter()
+            .position(|t| t.wl_surface() == surface)
+        {
+            let toplevel = self.pending_toplevels.swap_remove(i);
+            self.map_toplevel(toplevel);
+        }
         if !smithay::wayland::compositor::is_sync_subsurface(surface) {
             let mut root = surface.clone();
             while let Some(parent) = smithay::wayland::compositor::get_parent(&root) {
@@ -219,56 +202,8 @@ impl XdgShellHandler for State {
     }
 
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let wl_surface = surface.wl_surface().clone();
-        let pid = wl_surface
-            .client()
-            .and_then(|client| client.get_credentials(&self.display_handle).ok())
-            .and_then(|credentials| u32::try_from(credentials.pid).ok())
-            .filter(|pid| *pid > 0);
-        self.api.register_app(wl_surface.clone(), pid);
-        let pane_id = pid
-            .and_then(|pid| self.pane_for_process(pid))
-            .or_else(|| self.multiplexer.as_ref().map(Multiplexer::active_pane_id));
-        let location = pane_id
-            .and_then(|pane_id| {
-                self.pane_bounds_target(pane_id)
-                    .map(|(location, _)| location)
-            })
-            .unwrap_or((0, 0));
-        let window = Window::new_wayland_window(surface.clone());
-        self.desktop.map_element(window, location, true);
-        if let Some(pane_id) = pane_id {
-            self.api.record(
-                pane_id,
-                "Window opened",
-                &format!("app-{}", self.api.app_number(&wl_surface)),
-            );
-            self.terminal_visible_panes.remove(&pane_id);
-            self.window_panes.push((wl_surface.clone(), pane_id));
-            if self.space.visible {
-                self.space_register_app(wl_surface.clone(), pane_id);
-            }
-        }
-        if self.space.visible {
-            if pane_id
-                .is_some_and(|id| self.space.focus == Some(super::space::Target::Terminal(id)))
-            {
-                self.space_focus(Some(super::space::Target::App(wl_surface)));
-            }
-        } else {
-            self.set_app_focus(Some(wl_surface));
-        }
-        self.desktop.refresh();
-        let result = if self.space.visible {
-            self.update_space_placements(true)
-        } else {
-            self.redraw_terminal()
-        };
-        if let Err(error) = result {
-            self.stop_with_error(error.context("hide shell behind graphical app"));
-            return;
-        }
-        self.request_redraw();
+        // A client sets its parent and app ID after get_toplevel, before the first commit.
+        self.pending_toplevels.push(surface);
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
@@ -303,6 +238,8 @@ impl XdgShellHandler for State {
 
     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
         let wl_surface = surface.wl_surface();
+        self.pending_toplevels
+            .retain(|t| t.wl_surface() != wl_surface);
         let number = self.api.app_number(wl_surface);
         self.api.unregister_app(wl_surface);
         let pane = self
@@ -340,7 +277,12 @@ impl XdgShellHandler for State {
         }
         self.desktop.refresh();
         if let Some(pane) = pane
-            && self.closing_panes.contains(&pane)
+            && (self.closing_panes.contains(&pane)
+                || self
+                    .multiplexer
+                    .as_ref()
+                    .and_then(|mux| mux.pane(pane))
+                    .is_some_and(Pane::is_dialog))
             && !self.window_panes.iter().any(|(_, id)| *id == pane)
         {
             if let Err(error) = self.finish_close_pane(pane) {

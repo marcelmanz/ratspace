@@ -161,6 +161,7 @@ impl State {
             && self.space_terminal_visible(id)
             && let Some(item) = self.space.item(&target)
             && let Some(pane) = self.multiplexer.as_ref().and_then(|mux| mux.pane(id))
+            && !pane.is_dialog()
             && let Some(exit) = super::super::renderer::PaneExit::capture(
                 pane,
                 self.space.geometry(item),
@@ -187,7 +188,7 @@ impl State {
             return Ok(());
         };
         self.api.complete(pane_id, &pane, 130);
-        self.pty_reapers.push(pane.close());
+        self.pty_reapers.extend(pane.close());
         if self
             .multiplexer
             .as_ref()

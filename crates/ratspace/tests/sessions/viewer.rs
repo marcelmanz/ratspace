@@ -155,20 +155,36 @@ fn single_viewer_backpressure_resize_and_detach() {
 }
 
 #[test]
-fn extension_popup_stays_inside_the_app_and_restores_keyboard_focus() {
+fn popups_stay_in_the_app_and_dialog_panes_restore_keyboard_focus() {
     let home = Home::new();
     let info = home.run(&["open", "work"]);
     let _peer = Viewer::attach(&info);
     for mode in ["multiplexer", "space"] {
         home.run(&["mode", mode]);
-        client::exercise_popup(
+        client::exercise_children(
             UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
             || {
                 let snapshot = home.run(&["workspace", "snapshot"]);
                 assert_eq!(snapshot["panes"].as_array().unwrap().len(), 1);
                 assert_eq!(snapshot["apps"].as_array().unwrap().len(), 1);
             },
+            || {
+                let snapshot = home.run(&["workspace", "snapshot"]);
+                let panes = snapshot["panes"].as_array().unwrap();
+                assert_eq!(panes.len(), 2);
+                assert_eq!(panes[1]["dialog"], true);
+                assert!(panes[1]["pid"].is_null());
+                assert_eq!(panes[1]["source_pane"], panes[0]["id"]);
+                assert_eq!(snapshot["apps"][1]["pane"], panes[1]["id"]);
+                assert_eq!(snapshot["apps"][1]["focused"], true);
+                if mode == "space" {
+                    assert_ne!(panes[0]["space"]["x"], panes[1]["space"]["x"]);
+                    assert_eq!(snapshot["apps"][1]["space"]["selected"], true);
+                }
+                home.run(&["session", "save", "work"]);
+            },
         );
+        assert_eq!(home.run(&["pane", "list"]).as_array().unwrap().len(), 1);
     }
 }
 

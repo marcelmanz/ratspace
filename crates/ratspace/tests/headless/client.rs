@@ -95,7 +95,11 @@ fn wait_for(
     }
 }
 
-pub(super) fn exercise_popup(socket: UnixStream, inspect: impl FnOnce()) {
+pub(super) fn exercise_children(
+    socket: UnixStream,
+    inspect_popup: impl FnOnce(),
+    inspect_dialog: impl FnOnce(),
+) {
     let connection = Connection::from_socket(socket).unwrap();
     let (registry, mut queue) = registry_queue_init::<Client>(&connection).unwrap();
     let q = queue.handle();
@@ -139,10 +143,29 @@ pub(super) fn exercise_popup(socket: UnixStream, inspect: impl FnOnce()) {
     panel.frame(&q, ());
     panel.commit();
     wait_for(&mut queue, &mut client, |c| c.frames == 1);
-    inspect();
+    inspect_popup();
     popup.destroy();
     child.destroy();
     panel.destroy();
+    wait_for(&mut queue, &mut client, |c| c.keyboard.is_some());
+    assert_eq!(client.keyboard.take().unwrap().0, surface);
+
+    let dialog = compositor.create_surface(&q, ());
+    let xdg_dialog = wm.get_xdg_surface(&dialog, &q, ());
+    let chooser = xdg_dialog.get_toplevel(&q, ());
+    chooser.set_title("Choose file".into());
+    chooser.set_parent(Some(&window));
+    dialog.commit();
+    queue.roundtrip(&mut client).unwrap();
+    dialog.attach(Some(&image), 0, 0);
+    dialog.frame(&q, ());
+    dialog.commit();
+    wait_for(&mut queue, &mut client, |c| c.frames == 2);
+    assert_eq!(client.keyboard.take().unwrap().0, dialog);
+    inspect_dialog();
+    chooser.destroy();
+    xdg_dialog.destroy();
+    dialog.destroy();
     wait_for(&mut queue, &mut client, |c| c.keyboard.is_some());
     assert_eq!(client.keyboard.take().unwrap().0, surface);
     window.destroy();

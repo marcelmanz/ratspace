@@ -410,6 +410,5 @@ impl State {
             from,
             moved: true,
         });
-        self.space.selected = Some(Target::App(surface));
     }
 }

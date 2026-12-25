@@ -22,7 +22,7 @@ pub(crate) struct Resume {
     pub(super) cwd: PathBuf,
 }
 
-/// A layout leaf owns either a shell session or a native component.
+/// A layout leaf owns a shell, a component or a transient app dialog.
 pub(crate) struct Pane {
     /// Text scale relative to the workspace grid, independent of the Space camera.
     pub font_scale: f32,
@@ -43,6 +43,7 @@ enum Content {
         reaped: bool,
     },
     Component(Box<Component>),
+    Dialog(Box<Statuses>),
 }
 
 impl Pane {
@@ -50,7 +51,26 @@ impl Pane {
         match &self.content {
             Content::Shell { pty, .. } => pty.process_id(),
             Content::Component(c) => Some(c.pid()),
+            Content::Dialog(_) => None,
         }
+    }
+
+    pub(crate) fn dialog(parent: PaneId) -> Self {
+        Self {
+            font_scale: 1.0,
+            title: "Dialog".into(),
+            label: None,
+            sources: vec![parent],
+            output: serde_json::Value::Null,
+            resume: None,
+            command: None,
+            content: Content::Dialog(Box::default()),
+            open: true,
+        }
+    }
+
+    pub(crate) fn is_dialog(&self) -> bool {
+        matches!(self.content, Content::Dialog(_))
     }
 
     pub(crate) fn new(cols: u16, rows: u16, host: &PaneHost, id: PaneId) -> Result<Self> {
@@ -212,6 +232,7 @@ impl Pane {
         match &self.content {
             Content::Shell { terminal, .. } => &terminal.statuses,
             Content::Component(c) => &c.statuses,
+            Content::Dialog(statuses) => statuses,
         }
     }
 
@@ -219,6 +240,7 @@ impl Pane {
         match &mut self.content {
             Content::Shell { terminal, .. } => &mut terminal.statuses,
             Content::Component(c) => &mut c.statuses,
+            Content::Dialog(statuses) => statuses,
         }
     }
 
@@ -239,6 +261,7 @@ impl Pane {
         let output = match &mut self.content {
             Content::Shell { pty, .. } => pty.poll_output(),
             Content::Component(c) => c.poll(visible, focused),
+            Content::Dialog(_) => OutputPoll::Empty,
         };
         if matches!(output, OutputPoll::Closed) {
             self.open = false;
@@ -276,6 +299,7 @@ impl Pane {
     pub(crate) fn size(&self) -> (u16, u16) {
         match &self.content {
             Content::Component(c) => c.size,
+            Content::Dialog(_) => (0, 0),
             Content::Shell { terminal, .. } => {
                 let window = terminal.screen().window();
                 (window.cols(), window.rows())
@@ -304,6 +328,7 @@ impl Pane {
                 }
             }
             Content::Component(c) => c.resize(cols, rows),
+            Content::Dialog(_) => {}
         }
         Ok(())
     }
@@ -319,10 +344,11 @@ impl Pane {
         Ok(0)
     }
 
-    pub(crate) fn close(self) -> thread::JoinHandle<()> {
+    pub(crate) fn close(self) -> Option<thread::JoinHandle<()>> {
         match self.content {
-            Content::Shell { pty, .. } => pty.close(),
-            Content::Component(c) => thread::spawn(move || drop(c)),
+            Content::Shell { pty, .. } => Some(pty.close()),
+            Content::Component(c) => Some(thread::spawn(move || drop(c))),
+            Content::Dialog(_) => None,
         }
     }
 }

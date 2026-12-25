@@ -243,7 +243,7 @@ impl Compositor {
         {
             self.state
                 .pty_reapers
-                .extend(mux.into_panes().map(Pane::close));
+                .extend(mux.into_panes().filter_map(Pane::close));
         }
         // The last pane can stop the event loop before its cleanup worker runs.
         for reaper in self.state.pty_reapers.drain(..) {
