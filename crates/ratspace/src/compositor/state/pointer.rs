@@ -155,7 +155,8 @@ impl State {
                                 self.drag_preview_area = None;
                                 if changed || dragging || !border || surface.is_some() {
                                     let focused = surface
-                                        .clone()
+                                        .as_ref()
+                                        .map(|surface| self.app_root_surface(surface))
                                         .or_else(|| self.focused_window_for_active_pane());
                                     self.set_app_focus(focused);
                                     let _ = self.redraw_terminal();

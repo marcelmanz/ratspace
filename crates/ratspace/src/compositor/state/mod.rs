@@ -56,6 +56,7 @@ mod pane_mode;
 mod panes;
 mod pointer;
 mod polling;
+mod popups;
 mod reload;
 pub(super) mod space;
 mod space_input;
@@ -116,6 +117,7 @@ pub(crate) struct State {
     xdg_shell_state: XdgShellState,
     layer_shell_state: WlrLayerShellState,
     popups: PopupManager,
+    popup_grab: Option<smithay::desktop::PopupGrab<Self>>,
     layer_focus: Option<WlSurface>,
     layer_pointer_buttons: HashSet<u32>,
     overlay_pointer_buttons: HashSet<u32>,
@@ -391,6 +393,7 @@ impl State {
             xdg_shell_state,
             layer_shell_state,
             popups: PopupManager::default(),
+            popup_grab: None,
             layer_focus: None,
             layer_pointer_buttons: HashSet::new(),
             overlay_pointer_buttons: HashSet::new(),
@@ -882,6 +885,17 @@ impl State {
         }
         self.desktop.refresh();
         self.popups.cleanup();
+        if self
+            .popup_grab
+            .as_ref()
+            .is_some_and(|grab| grab.has_ended())
+        {
+            self.release_popup_grab(None);
+            if let Some(keyboard) = self.seat.get_keyboard() {
+                let focus = self.layer_focus.clone().or_else(|| self.app_focus.clone());
+                keyboard.set_focus(self, focus, smithay::utils::SERIAL_COUNTER.next_serial());
+            }
+        }
         let _ = self.display_handle.flush_clients();
     }
 

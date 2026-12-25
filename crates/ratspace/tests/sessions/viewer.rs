@@ -155,6 +155,24 @@ fn single_viewer_backpressure_resize_and_detach() {
 }
 
 #[test]
+fn extension_popup_stays_inside_the_app_and_restores_keyboard_focus() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let _peer = Viewer::attach(&info);
+    for mode in ["multiplexer", "space"] {
+        home.run(&["mode", mode]);
+        client::exercise_popup(
+            UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+            || {
+                let snapshot = home.run(&["workspace", "snapshot"]);
+                assert_eq!(snapshot["panes"].as_array().unwrap().len(), 1);
+                assert_eq!(snapshot["apps"].as_array().unwrap().len(), 1);
+            },
+        );
+    }
+}
+
+#[test]
 fn viewer_loss_preserves_wayland_apps_and_components() {
     let home = Home::new();
     let info = home.run(&["open", "work", "--size", "1280x720"]);

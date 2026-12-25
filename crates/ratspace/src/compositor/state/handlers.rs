@@ -272,10 +272,7 @@ impl XdgShellHandler for State {
     }
 
     fn new_popup(&mut self, surface: PopupSurface, positioner: PositionerState) {
-        surface.with_pending_state(|state| {
-            state.geometry = positioner.get_geometry();
-            state.positioner = positioner;
-        });
+        self.position_popup(&surface, positioner);
         if let Err(error) = self.popups.track_popup(surface.into()) {
             eprintln!("ratspace: cannot track popup: {error}");
         }
@@ -283,11 +280,15 @@ impl XdgShellHandler for State {
 
     fn grab(
         &mut self,
-        _surface: PopupSurface,
-        _seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
-        _serial: smithay::utils::Serial,
+        surface: PopupSurface,
+        seat: smithay::reexports::wayland_server::protocol::wl_seat::WlSeat,
+        serial: smithay::utils::Serial,
     ) {
-        // Pointer grabs are outside this keyboard-only milestone.
+        self.grab_popup(surface, seat, serial);
+    }
+
+    fn popup_destroyed(&mut self, _surface: PopupSurface) {
+        self.request_redraw();
     }
 
     fn reposition_request(
@@ -296,10 +297,7 @@ impl XdgShellHandler for State {
         positioner: PositionerState,
         token: u32,
     ) {
-        surface.with_pending_state(|state| {
-            state.geometry = positioner.get_geometry();
-            state.positioner = positioner;
-        });
+        self.position_popup(&surface, positioner);
         surface.send_repositioned(token);
     }
 

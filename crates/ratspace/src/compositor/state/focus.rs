@@ -801,6 +801,7 @@ impl State {
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         let layer = self.exclusive_layer();
         self.layer_focus = layer.clone();
+        self.release_popup_grab(layer.as_ref().or(surface.as_ref()));
         keyboard.set_focus(
             self,
             layer.or_else(|| surface.clone()),

@@ -171,6 +171,7 @@ impl State {
 
     pub(super) fn focus_layer(&mut self, surface: WlSurface) {
         self.shell_key_repeat = None;
+        self.release_popup_grab(Some(&surface));
         self.layer_focus = Some(surface.clone());
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         keyboard.set_focus(self, Some(surface), SERIAL_COUNTER.next_serial());
@@ -178,6 +179,7 @@ impl State {
 
     pub(super) fn restore_layer_focus(&mut self) {
         if self.layer_focus.take().is_some() {
+            self.release_popup_grab(None);
             let keyboard = self.seat.get_keyboard().expect("keyboard was created");
             keyboard.set_focus(self, self.app_focus.clone(), SERIAL_COUNTER.next_serial());
         }

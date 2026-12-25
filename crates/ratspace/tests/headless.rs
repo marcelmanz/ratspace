@@ -208,6 +208,15 @@ fn idle_subscriber_receives_delayed_output_and_exit_after_pty_eof() {
 }
 
 #[test]
+fn popup_receives_frames_without_an_attached_viewer() {
+    let host = Workspace::start();
+    client::exercise_popup(
+        UnixStream::connect(host.ready["wayland_display"].as_str().unwrap()).unwrap(),
+        || assert_eq!(host.cli(&["app", "list"]).as_array().unwrap().len(), 1),
+    );
+}
+
+#[test]
 fn virtual_output_drives_a_native_wayland_window() {
     let mut host = Workspace::start();
     client::exercise(
