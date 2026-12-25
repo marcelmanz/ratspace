@@ -84,5 +84,6 @@ mod tests {
         assert_eq!(encode(KeyCode::Char('!'), KeyModifiers::SHIFT), b"!");
         assert_eq!(encode(KeyCode::Char('C'), KeyModifiers::CONTROL), [3]);
         assert_eq!(encode(KeyCode::Left, KeyModifiers::SHIFT), b"\x1b[1;2D");
+        assert_eq!(encode(KeyCode::BackTab, KeyModifiers::SHIFT), b"\x1b[Z");
     }
 }
