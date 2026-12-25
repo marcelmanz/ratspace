@@ -17,19 +17,19 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
   const steps = [
-    ['tty', 2250, 'Launch your desktop from a TTY'],
-    ['terminal', 2000, 'Start a dev server'],
-    ['split', 1800, 'Split the terminal'],
-    ['space', 1000, 'Switch to Space'],
-    ['browser', 1100, 'Open Firefox in its pane'],
-    ['explore', 1350, 'Browse the project'],
-    ['preview', 1250, 'Preview the selected file'],
-    ['arrange', 1100, 'Arrange the panes'],
-    ['agent', 1900, 'Ask Codex to add a moon'],
-    ['costs', 1550, 'Follow the session cost'],
-    ['tested', 1450, 'Codex runs the tests'],
-    ['return', 1650, 'See the moon in Firefox'],
-    ['overview', 1400, 'See both tabs in Space'],
+    ['tty', 2250, 'Launch Ratspace'],
+    ['terminal', 2000, "You're in a terminal multiplexer"],
+    ['split', 1800, 'Split your terminal into panes'],
+    ['browser', 2050, 'Run graphical applications'],
+    ['space', 1800, 'Zoom out into endless space'],
+    ['explore', 1200, 'Build your own workflows via <em>components</em>'],
+    ['preview', 1250],
+    ['arrange', 1500, 'Arrange your workspace'],
+    ['agent', 1900, 'Work with an agent'],
+    ['costs', 1550, 'Track session costs'],
+    ['tested', 1450, 'Follow test results'],
+    ['return', 1650, 'See your changes live'],
+    ['overview', 1800, 'Never lose sight of your work'],
     ['play', 0, 'Drag panes or pick a tab. Try it now!']
   ]
   const end = steps.length - 1
@@ -108,7 +108,8 @@
     client.classList.toggle('updated', index >= startsAt('return'))
     view.hidden = !ready
     action.textContent = ready ? 'Replay ↻' : 'Try it ↗'
-    hint.textContent = label
+    // Keep the caption while the second component opens.
+    if (label) hint.innerHTML = label
     showTabs()
     remaining = duration
     schedule()

@@ -87,7 +87,6 @@ em { color: var(--gold); font-style: normal }
 h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
 .lede { font-size: clamp(14px, 1.4vw, 20px); text-wrap: balance }
 .lede span { display: block }
-.lede code { font: .94em var(--mono); color: var(--text) }
 .links { margin-top: 28px; gap: 26px }
 .button {
   gap: 11px;
