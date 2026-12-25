@@ -277,22 +277,21 @@ fn app_rules_respect_explicit_tabs_and_background_focus() {
 #[test]
 fn virtual_output_drives_a_native_wayland_window() {
     let mut host = Workspace::start();
-    client::exercise(
-        UnixStream::connect(host.ready["wayland_display"].as_str().unwrap()).unwrap(),
-        || {
-            let apps = host.cli(&["app", "list"]);
-            assert_eq!(apps[0]["title"], "Virtual window");
-            assert_eq!(apps[0]["pane"], "pane-1");
-            host.cli(&["app", "focus", "app-1"]);
-            host.cli(&["move", "app-1", "--tab", "4"]);
-            assert_eq!(host.cli(&["tab", "list"])[0]["number"], "4");
-            assert_eq!(host.cli(&["app", "list"])[0]["focused"], true);
-            host.cli(&["mode", "space", "--fit"]);
-            assert!(host.cli(&["app", "inspect", "app-1"])["space"].is_object());
-            thread::sleep(Duration::from_millis(100));
-            host.cli(&["close", "pane-1"]);
-        },
-    );
+    let socket = || UnixStream::connect(host.ready["wayland_display"].as_str().unwrap()).unwrap();
+    assert_eq!(client::output_scale(socket()), 1);
+    client::exercise(socket(), || {
+        let apps = host.cli(&["app", "list"]);
+        assert_eq!(apps[0]["title"], "Virtual window");
+        assert_eq!(apps[0]["pane"], "pane-1");
+        host.cli(&["app", "focus", "app-1"]);
+        host.cli(&["move", "app-1", "--tab", "4"]);
+        assert_eq!(host.cli(&["tab", "list"])[0]["number"], "4");
+        assert_eq!(host.cli(&["app", "list"])[0]["focused"], true);
+        host.cli(&["mode", "space", "--fit"]);
+        assert!(host.cli(&["app", "inspect", "app-1"])["space"].is_object());
+        thread::sleep(Duration::from_millis(100));
+        host.cli(&["close", "pane-1"]);
+    });
     until(|| host.cli(&["app", "list"]) == json!([]));
     host.shutdown();
 }

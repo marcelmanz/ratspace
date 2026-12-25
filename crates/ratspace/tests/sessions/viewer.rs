@@ -681,6 +681,24 @@ fn sessions_picker_reloads_the_highlighted_host_without_switching() {
 }
 
 #[test]
+fn tty_reattach_updates_wayland_scale_without_changing_physical_size() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    for (scale, advertised) in [(1.5, 2), (1.0, 1)] {
+        let peer = Viewer::connect(&info);
+        assert_eq!(peer.receive().0, json!({"Hello":1}));
+        peer.send(json!({"Resize":{"width":800, "height":480, "scale":scale, "tty":true}}));
+        let (frame, file) = peer.receive();
+        assert_eq!(frame["Frame"]["damage"], json!([0, 0, 800, 480]));
+        assert_eq!(file.unwrap().metadata().unwrap().len(), 800 * 480 * 4);
+        let socket = UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap();
+        assert_eq!(client::output_scale(socket), advertised);
+        drop(peer);
+        until(|| home.run(&["session", "inspect", "work"])["attached"] == false);
+    }
+}
+
+#[test]
 fn tty_viewer_gets_pointer_reload_only_after_valid_settings() {
     let home = Home::new();
     let info = home.run(&["open", "work"]);

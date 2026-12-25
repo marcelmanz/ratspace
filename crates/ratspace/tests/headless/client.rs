@@ -19,11 +19,21 @@ use wayland_protocols::xdg::shell::client::{
 #[derive(Default)]
 struct Client {
     mode: Option<(i32, i32, i32)>,
+    scale: Option<i32>,
     configured: bool,
     frames: u32,
     closed: bool,
     keyboard: Option<(wl_surface::WlSurface, u32)>,
     popup: Option<(i32, i32, i32, i32)>,
+}
+
+pub(super) fn output_scale(socket: UnixStream) -> i32 {
+    let connection = Connection::from_socket(socket).unwrap();
+    let (registry, mut queue) = registry_queue_init::<Client>(&connection).unwrap();
+    let _output: wl_output::WlOutput = registry.bind(&queue.handle(), 2..=2, ()).unwrap();
+    let mut client = Client::default();
+    queue.roundtrip(&mut client).unwrap();
+    client.scale.expect("missing wl_output.scale")
 }
 
 pub(super) fn exercise(socket: UnixStream, inspect: impl FnOnce()) {
@@ -251,6 +261,9 @@ impl Dispatch<wl_output::WlOutput, ()> for Client {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if let wl_output::Event::Scale { factor } = event {
+            state.scale = Some(factor);
+        }
         if let wl_output::Event::Mode {
             width,
             height,
