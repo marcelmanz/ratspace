@@ -31,7 +31,7 @@ use smithay::{
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
         calloop::{
-            EventLoop, LoopHandle,
+            EventLoop, LoopHandle, RegistrationToken,
             timer::{TimeoutAction, Timer},
         },
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
@@ -89,8 +89,8 @@ struct TtyBackend {
     needs_redraw: bool,
     /// Whether an idle render callback has already been queued.
     redraw_scheduled: bool,
-    /// Whether delayed frame callbacks for an empty frame are already queued.
-    callbacks_scheduled: bool,
+    /// Fallback for an empty frame, superseded by a real page flip.
+    callback_timer: Option<RegistrationToken>,
 }
 
 /// Sets up libseat, the DRM output, input, and redraw event sources.
@@ -182,7 +182,7 @@ impl TtyOutput {
             session_active: session.is_active(),
             needs_redraw: false,
             redraw_scheduled: false,
-            callbacks_scheduled: false,
+            callback_timer: None,
         }));
         let loop_handle = event_loop.handle();
 
@@ -396,6 +396,7 @@ impl TtyOutput {
                     libinput.suspend();
                     let mut backend = session_backend.borrow_mut();
                     backend.session_active = false;
+                    backend.cancel_frame_callbacks(&redraw_handle);
                     backend.output_manager.pause();
                 }
                 SessionEvent::ActivateSession => {
@@ -457,7 +458,9 @@ impl TtyOutput {
                 let result = backend.borrow_mut().render(state);
                 match result {
                     Ok(true) => Self::schedule_frame_callbacks(&callback_handle, &backend, state),
-                    Ok(false) => {}
+                    Ok(false) => backend
+                        .borrow_mut()
+                        .cancel_frame_callbacks(&callback_handle),
                     Err(error) => state.stop_with_error(error.context("render TTY output")),
                 }
             });
@@ -470,37 +473,45 @@ impl TtyOutput {
         backend: &Rc<RefCell<TtyBackend>>,
         state: &mut State,
     ) {
-        let refresh = {
-            let mut backend = backend.borrow_mut();
-            if std::mem::replace(&mut backend.callbacks_scheduled, true) {
-                return;
-            }
-            // Millihertz, or zero when the mode does not report it.
-            backend
-                .output
-                .current_mode()
-                .and_then(|mode| u64::try_from(mode.refresh).ok())
-                .filter(|refresh| *refresh > 0)
-                .unwrap_or(60_000)
-        };
-        let timer = Timer::from_duration(Duration::from_micros(1_000_000_000 / refresh));
+        let mut tty = backend.borrow_mut();
+        if tty.callback_timer.is_some() {
+            return;
+        }
+        let refresh = tty.output.current_mode().map(|mode| mode.refresh);
+        let timer = Timer::from_duration(frame_interval(refresh));
         let backend = Rc::clone(backend);
-        if let Err(error) = handle.insert_source(timer, move |_, _, state| {
+        match handle.insert_source(timer, move |_, _, state| {
             let output = {
                 let mut backend = backend.borrow_mut();
-                backend.callbacks_scheduled = false;
+                backend.callback_timer = None;
+                if !backend.session_active || backend.frame_pending {
+                    return TimeoutAction::Drop;
+                }
                 backend.output.clone()
             };
             state.send_frame_callbacks(&output);
             TimeoutAction::Drop
         }) {
-            state.stop_with_error(anyhow!("schedule frame callbacks: {error}"));
+            Ok(token) => tty.callback_timer = Some(token),
+            Err(error) => state.stop_with_error(anyhow!("schedule frame callbacks: {error}")),
         }
     }
 }
 
+/// DRM reports millihertz. Fall back to 60 Hz for modes with no usable rate.
+fn frame_interval(refresh: Option<i32>) -> Duration {
+    let mhz = refresh.filter(|rate| *rate > 0).unwrap_or(60_000);
+    Duration::from_nanos(1_000_000_000_000 / mhz as u64)
+}
+
 /// Renders the terminal and native surfaces to the physical output.
 impl TtyBackend {
+    fn cancel_frame_callbacks(&mut self, handle: &LoopHandle<'static, State>) {
+        if let Some(token) = self.callback_timer.take() {
+            handle.remove(token);
+        }
+    }
+
     /// Renders and queues a frame when the output is ready. Returns whether it was empty.
     fn render(&mut self, state: &mut State) -> Result<bool> {
         self.redraw_scheduled = false;
@@ -822,5 +833,21 @@ impl TtyBackend {
         }
         self.frame_pending = true;
         Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_frame_uses_the_refresh_period_or_a_safe_default() {
+        assert_eq!(
+            frame_interval(Some(120_000)),
+            Duration::from_nanos(8_333_333)
+        );
+        for refresh in [None, Some(0), Some(-1)] {
+            assert_eq!(frame_interval(refresh), frame_interval(Some(60_000)));
+        }
     }
 }
