@@ -265,7 +265,7 @@ pub(super) fn crossterm_key(sym: Keysym) -> Option<KeyCode> {
     Some(match raw {
         keysyms::KEY_BackSpace => KeyCode::Backspace,
         keysyms::KEY_Tab => KeyCode::Tab,
-        keysyms::KEY_Return => KeyCode::Enter,
+        keysyms::KEY_Return | keysyms::KEY_KP_Enter => KeyCode::Enter,
         keysyms::KEY_Escape => KeyCode::Esc,
         keysyms::KEY_Home => KeyCode::Home,
         keysyms::KEY_Left => KeyCode::Left,
