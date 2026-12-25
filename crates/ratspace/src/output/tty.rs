@@ -1,4 +1,4 @@
-use std::{cell::RefCell, os::fd::OwnedFd, path::Path, rc::Rc};
+use std::{cell::RefCell, os::fd::OwnedFd, path::Path, rc::Rc, time::Duration};
 
 use anyhow::{Context, Result, anyhow};
 use smithay::{
@@ -25,7 +25,10 @@ use smithay::{
     },
     output::{Mode, Output, PhysicalProperties, Scale, Subpixel},
     reexports::{
-        calloop::{EventLoop, LoopHandle},
+        calloop::{
+            EventLoop, LoopHandle, RegistrationToken,
+            timer::{TimeoutAction, Timer},
+        },
         drm::control::{Device as ControlDevice, ModeTypeFlags, connector, crtc},
         input::Libinput,
         rustix::fs::OFlags,
@@ -77,6 +80,8 @@ struct TtyBackend {
     needs_redraw: bool,
     /// Whether an idle render callback has already been queued.
     redraw_scheduled: bool,
+    /// Fallback for an empty frame, superseded by a real page flip.
+    callback_timer: Option<RegistrationToken>,
 }
 
 /// Sets up libseat, the DRM output, input, and redraw event sources.
@@ -157,6 +162,7 @@ impl TtyOutput {
             session_active: session.is_active(),
             needs_redraw: false,
             redraw_scheduled: false,
+            callback_timer: None,
         }));
         let loop_handle = event_loop.handle();
 
@@ -357,6 +363,7 @@ impl TtyOutput {
                     libinput.suspend();
                     let mut backend = session_backend.borrow_mut();
                     backend.session_active = false;
+                    backend.cancel_frame_callbacks(&redraw_handle);
                     backend.output_manager.pause();
                 }
                 SessionEvent::ActivateSession => {
@@ -414,27 +421,75 @@ impl TtyOutput {
         };
         if should_schedule {
             let backend = Rc::clone(backend);
+            let callback_handle = handle.clone();
             handle.insert_idle(move |state| {
-                if let Err(error) = backend.borrow_mut().render(state) {
-                    state.stop_with_error(error.context("render TTY output"));
+                let result = backend.borrow_mut().render(state);
+                match result {
+                    Ok(true) => Self::schedule_frame_callbacks(&callback_handle, &backend, state),
+                    Ok(false) => backend
+                        .borrow_mut()
+                        .cancel_frame_callbacks(&callback_handle),
+                    Err(error) => state.stop_with_error(error.context("render TTY output")),
                 }
             });
         }
     }
+
+    /// Paces clients after an empty frame, which has no pageflip to wait for.
+    fn schedule_frame_callbacks(
+        handle: &LoopHandle<'static, State>,
+        backend: &Rc<RefCell<TtyBackend>>,
+        state: &mut State,
+    ) {
+        let mut tty = backend.borrow_mut();
+        if tty.callback_timer.is_some() {
+            return;
+        }
+        let refresh = tty.output.current_mode().map(|mode| mode.refresh);
+        let timer = Timer::from_duration(frame_interval(refresh));
+        let backend = Rc::clone(backend);
+        match handle.insert_source(timer, move |_, _, state| {
+            let output = {
+                let mut backend = backend.borrow_mut();
+                backend.callback_timer = None;
+                if !backend.session_active || backend.frame_pending {
+                    return TimeoutAction::Drop;
+                }
+                backend.output.clone()
+            };
+            state.send_frame_callbacks(&output);
+            TimeoutAction::Drop
+        }) {
+            Ok(token) => tty.callback_timer = Some(token),
+            Err(error) => state.stop_with_error(anyhow!("schedule frame callbacks: {error}")),
+        }
+    }
+}
+
+/// DRM reports millihertz. Fall back to 60 Hz for modes with no usable rate.
+fn frame_interval(refresh: Option<i32>) -> Duration {
+    let mhz = refresh.filter(|rate| *rate > 0).unwrap_or(60_000);
+    Duration::from_nanos(1_000_000_000_000 / mhz as u64)
 }
 
 /// Renders the terminal and native surfaces to the physical output.
 impl TtyBackend {
-    /// Renders and queues a frame when the output is ready.
-    fn render(&mut self, state: &mut State) -> Result<()> {
+    fn cancel_frame_callbacks(&mut self, handle: &LoopHandle<'static, State>) {
+        if let Some(token) = self.callback_timer.take() {
+            handle.remove(token);
+        }
+    }
+
+    /// Renders and queues a frame when the output is ready. Returns whether it was empty.
+    fn render(&mut self, state: &mut State) -> Result<bool> {
         self.redraw_scheduled = false;
         if !self.session_active {
             self.needs_redraw = true;
-            return Ok(());
+            return Ok(false);
         }
         if self.frame_pending {
             self.needs_redraw = true;
-            return Ok(());
+            return Ok(false);
         }
         self.needs_redraw = false;
 
@@ -495,14 +550,12 @@ impl TtyBackend {
             {
                 self.session_active = false;
                 self.needs_redraw = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(anyhow!("render DRM frame: {error:?}")),
         };
         if frame.is_empty {
-            drop(frame);
-            state.send_frame_callbacks(&self.output);
-            return Ok(());
+            return Ok(true);
         }
         if frame.needs_sync()
             && let smithay::backend::drm::compositor::PrimaryPlaneElement::Swapchain(element) =
@@ -522,11 +575,27 @@ impl TtyBackend {
                 // DRM master can be revoked before libseat delivers PauseSession.
                 self.session_active = false;
                 self.needs_redraw = true;
-                return Ok(());
+                return Ok(false);
             }
             Err(error) => return Err(anyhow!("queue DRM frame: {error:?}")),
         }
         self.frame_pending = true;
-        Ok(())
+        Ok(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_frame_uses_the_refresh_period_or_a_safe_default() {
+        assert_eq!(
+            frame_interval(Some(120_000)),
+            Duration::from_nanos(8_333_333)
+        );
+        for refresh in [None, Some(0), Some(-1)] {
+            assert_eq!(frame_interval(refresh), frame_interval(Some(60_000)));
+        }
     }
 }
