@@ -84,7 +84,7 @@ try `ratspace component run activity --scope workspace`.
 
 ## Program status
 
-Press <kbd>Leader</kbd>+<kbd>A</kbd> to open Activity. Run this in the original Ratspace terminal
+Press <kbd>Super</kbd>+<kbd>A</kbd> to open Activity. Run this in the original Ratspace terminal
 and watch the build go from 37% to complete.
 
 ```sh

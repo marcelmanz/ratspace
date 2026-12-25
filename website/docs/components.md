@@ -9,7 +9,7 @@ the `ratspace` binary. You can launch them from any directory.
 
 ## Open a component
 
-Press <kbd>Leader</kbd>+<kbd>C</kbd> to open the picker for the focused pane. Use <kbd>j</kbd> and <kbd>k</kbd>
+Press <kbd>Super</kbd>+<kbd>C</kbd> to open the picker for the focused pane. Use <kbd>j</kbd> and <kbd>k</kbd>
 to move down and up. Press <kbd>l</kbd> or <kbd>Enter</kbd> to open the selection, or click
 a result. The selected component replaces the picker. Press <kbd>h</kbd> or <kbd>Esc</kbd>
 to close the picker without opening a component.
@@ -47,7 +47,7 @@ the workspace view stay open.
 
 [![Explorer showing Git changes in a project tree](../components/explorer.png)](../components/explorer.png)
 
-Press <kbd>Leader</kbd>+<kbd>E</kbd> to browse the terminal's current directory. Try `cd src` in
+Press <kbd>Super</kbd>+<kbd>E</kbd> to browse the terminal's current directory. Try `cd src` in
 the terminal. Explorer follows along. Press <kbd>c</kbd> to see changes and <kbd>d</kbd>
 to view a diff.
 
@@ -96,7 +96,7 @@ and the whole workspace. Press <kbd>Enter</kbd> on a row to focus its pane.
 
 [![Activity showing an approval request and build progress](../components/activity.png)](../components/activity.png)
 
-Press <kbd>Leader</kbd>+<kbd>A</kbd> to see which tasks need your attention. Activity shows
+Press <kbd>Super</kbd>+<kbd>A</kbd> to see which tasks need your attention. Activity shows
 [status reports](api.md#program-status) from programs, with blocked tasks first.
 
 </section>
@@ -116,7 +116,7 @@ For other tools, [report session totals](api.md#session-costs).
 
 [![Ports showing Python services listening on localhost](../components/ports.png)](../components/ports.png)
 
-Press <kbd>Leader</kbd>+<kbd>P</kbd> to see which ports a program uses. With Firefox in front,
+Press <kbd>Super</kbd>+<kbd>P</kbd> to see which ports a program uses. With Firefox in front,
 you'll see its connections. Switch to the terminal to see the shell's services.
 
 </section>

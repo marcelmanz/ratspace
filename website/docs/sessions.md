@@ -8,7 +8,7 @@ ratspace open work
 ```
 
 Start an app, split a pane or arrange your panes in Space. Press
-<kbd>Leader</kbd>+<kbd>D</kbd> to detach. To return to the same desktop, run
+<kbd>Super</kbd>+<kbd>D</kbd> to detach. To return to the same desktop, run
 
 ```sh
 ratspace attach work
@@ -20,7 +20,7 @@ Leave out the name to pick from a list.
 
 ## Switch sessions
 
-Press <kbd>Leader</kbd>+<kbd>C</kbd> and choose **Sessions**.
+Press <kbd>Super</kbd>+<kbd>C</kbd> and choose **Sessions**.
 Select a **Detached** or **Saved** session with <kbd>↑</kbd> and <kbd>↓</kbd> or
 <kbd>j</kbd> and <kbd>k</kbd>. Press <kbd>Enter</kbd> to switch, or click a row.
 Press <kbd>n</kbd> to name a new session or <kbd>Esc</kbd> to cancel.

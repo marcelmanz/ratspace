@@ -37,12 +37,13 @@ command to reconnect after closing the window or restore your layout after a reb
 
 ## Try it out
 
-Hold your [<kbd>Leader</kbd> key](#configuration) for shortcuts.
+The default [leader key](#configuration) is <kbd>Super</kbd> (the Windows key).
+If you changed it, use your own leader for these shortcuts.
 
-1. Run `firefox`. Press <kbd>Leader</kbd>+<kbd>Enter</kbd> to switch between Firefox and its shell.
-2. Split with <kbd>Leader</kbd>+<kbd>N</kbd>. Move between panes with <kbd>Leader</kbd>+<kbd>H</kbd> and <kbd>Leader</kbd>+<kbd>L</kbd>.
-3. Open Explorer with <kbd>Leader</kbd>+<kbd>E</kbd>. Select `README.md` and press <kbd>p</kbd> to preview it.
-4. Press <kbd>Leader</kbd>+<kbd>Space</kbd> to drag panes around. Press it again to tile them.
+1. Run `firefox`. Press <kbd>Super</kbd>+<kbd>Enter</kbd> to switch between Firefox and its shell.
+2. Split with <kbd>Super</kbd>+<kbd>N</kbd>. Move between panes with <kbd>Super</kbd>+<kbd>H</kbd> and <kbd>Super</kbd>+<kbd>L</kbd>.
+3. Open Explorer with <kbd>Super</kbd>+<kbd>E</kbd>. Select `README.md` and press <kbd>p</kbd> to preview it.
+4. Press <kbd>Super</kbd>+<kbd>Space</kbd> to drag panes around. Press it again to tile them.
 
 <div id="walkthrough">
 
@@ -64,8 +65,9 @@ test -e "$config" || curl -fsSL --create-dirs --remove-on-error \
   https://ratspace.io/ratspace.toml -o "$config"
 ```
 
-Set `leader` under `[bindings.multiplexer]`, for example `leader = "super"`.
-Space, move and resize each have their own `leader`.
+Each mode has its own `leader` under `[bindings.multiplexer]`, `[bindings.space]`,
+`[bindings.move]` and `[bindings.resize]`. To switch an existing config to
+<kbd>Super</kbd>, set `leader = "super"` in each section or remove the `leader` lines.
 
 After editing the file, run `ratspace reload` in a Ratspace terminal. Your programs
 keep running. If a setting is invalid, Ratspace reports the error and keeps the
@@ -93,7 +95,7 @@ component connections. Run `ratspace reload` to try your changes.
 
 ### Key bindings
 
-Hold <kbd>Leader</kbd> and press a key.
+Hold <kbd>Super</kbd> and press a key.
 
 | Key | Action |
 | --- | --- |
@@ -112,7 +114,7 @@ When moving or resizing, use the arrow keys and press <kbd>Enter</kbd> to finish
 
 ### Status bar
 
-Hold <kbd>Leader</kbd>+<kbd>Shift</kbd> for the status bar or <kbd>Leader</kbd> for tab numbers.
+Hold <kbd>Super</kbd>+<kbd>Shift</kbd> for the status bar or <kbd>Super</kbd> for tab numbers.
 Install [i3status](https://i3wm.org/docs/i3status.html) for the default bar,
 or use any command that speaks the [i3bar protocol](https://i3wm.org/docs/i3bar-protocol.html).
 
