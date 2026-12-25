@@ -87,8 +87,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// Run a command in a new terminal tab. Pass argv after --.
+    /// Run a command in a new pane. Pass argv after --.
     Run {
+        /// Group the pane with this tab, creating the tab if needed.
+        #[arg(long)]
+        tab: Option<std::num::NonZeroUsize>,
         /// Save this command's arguments and ask before rerunning it after a restart.
         #[arg(long)]
         resume: bool,
@@ -120,6 +123,13 @@ pub(crate) enum Command {
         id: String,
         #[arg(long)]
         timeout: Option<u64>,
+    },
+    /// Move a pane or an app and its shell to a numbered tab.
+    Move {
+        /// Pane ID, command label or app ID.
+        id: String,
+        #[arg(long)]
+        tab: std::num::NonZeroUsize,
     },
     /// Close a pane by ID or label.
     Close { id: String },
@@ -293,6 +303,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         }
         Command::Builtin { name } => return name.run(),
         Command::Run {
+            tab,
             argv,
             label,
             cwd,
@@ -303,6 +314,9 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
                 .canonicalize()
                 .context("resolve command directory")?;
             params = json!({"argv":argv,"label":label,"cwd":cwd,"resume":resume});
+            if let Some(tab) = tab {
+                params["tab"] = json!(tab);
+            }
             ("pane.run".into(), None)
         }
         Command::Capture { pane } => ("pane.capture".into(), Some(pane)),
@@ -318,6 +332,18 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         Command::Wait { id, timeout } => {
             wait_timeout = timeout;
             ("pane.wait".into(), Some(id))
+        }
+        Command::Move { id, tab } => {
+            params["tab"] = json!(tab);
+            let method = if id
+                .strip_prefix("app-")
+                .is_some_and(|n| n.parse::<u64>().is_ok())
+            {
+                "app.move"
+            } else {
+                "pane.move"
+            };
+            (method.into(), Some(id))
         }
         Command::Close { id } => ("pane.close".into(), Some(id)),
         Command::Mode { mode, fit } => {
@@ -460,7 +486,8 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
                 println!("{}", result["id"].as_str().unwrap_or_default());
                 return Ok(());
             }
-            "pane.send" | "pane.close" | "workspace.mode" | "session.detach" | "session.switch" => {
+            "app.move" | "pane.move" | "pane.send" | "pane.close" | "workspace.mode"
+            | "session.detach" | "session.switch" => {
                 return Ok(());
             }
             _ => {}

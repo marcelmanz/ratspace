@@ -227,6 +227,9 @@ fn virtual_output_drives_a_native_wayland_window() {
             assert_eq!(apps[0]["title"], "Virtual window");
             assert_eq!(apps[0]["pane"], "pane-1");
             host.cli(&["app", "focus", "app-1"]);
+            host.cli(&["move", "app-1", "--tab", "4"]);
+            assert_eq!(host.cli(&["tab", "list"])[0]["number"], "4");
+            assert_eq!(host.cli(&["app", "list"])[0]["focused"], true);
             host.cli(&["mode", "space", "--fit"]);
             assert!(host.cli(&["app", "inspect", "app-1"])["space"].is_object());
             thread::sleep(Duration::from_millis(100));

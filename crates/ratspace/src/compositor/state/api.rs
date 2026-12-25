@@ -188,6 +188,8 @@ impl State {
                 | "pane.focus"
                 | "app.focus"
                 | "component.open"
+                | "pane.move"
+                | "app.move"
                 | "pane.run"
                 | "pane.close"
                 | "workspace.mode"
@@ -213,6 +215,8 @@ impl State {
             "tab.focus"
                 | "pane.focus"
                 | "app.focus"
+                | "pane.move"
+                | "app.move"
                 | "pane.run"
                 | "pane.close"
                 | "workspace.mode"
@@ -274,7 +278,9 @@ impl State {
                 {"method":"tab.get", "description":"Inspect a tab"},
                 {"method":"tab.focus", "description":"Focus a tab"},
                 {"method":"pane.dismiss","description":"Discard the restart command in a restored pane"},
-                {"method":"pane.run","description":"Launch argv in a new terminal tab"},
+                {"method":"pane.run","description":"Launch argv in a new pane, optionally in a numbered tab"},
+                {"method":"pane.move","description":"Move a pane to a numbered tab"},
+                {"method":"app.move","description":"Move an app and its pane to a numbered tab"},
                 {"method":"pane.capture","description":"Read the visible terminal screen"},
                 {"method":"pane.send","description":"Type text or press a named key in a pane"},
                 {"method":"pane.wait","description":"Check completion and exit status"},
@@ -359,8 +365,8 @@ impl State {
                 self.request_redraw();
                 Ok(json!({"focused": true}))
             }
-            "pane.run" | "pane.dismiss" | "pane.capture" | "pane.send" | "pane.wait"
-            | "pane.close" | "workspace.mode" => self.control(request),
+            "pane.move" | "app.move" | "pane.run" | "pane.dismiss" | "pane.capture"
+            | "pane.send" | "pane.wait" | "pane.close" | "workspace.mode" => self.control(request),
             "component.connect"
             | "component.disconnect"
             | "component.inputs"
@@ -421,18 +427,7 @@ impl State {
                 Ok(json!({"focused": true}))
             }
             "app.focus" => {
-                let app_id = request.numeric_id("app")?;
-                let surface = self
-                    .api
-                    .apps
-                    .iter()
-                    .find_map(|(surface, app)| {
-                        (app.id == app_id && surface.is_alive()).then(|| surface.clone())
-                    })
-                    .ok_or_else(|| RpcError::not_found("app"))?;
-                let pane = self
-                    .window_pane_id(&surface)
-                    .ok_or_else(|| RpcError::new(-32004, "app has no pane"))?;
+                let (pane, surface) = self.app_target(request)?;
                 self.api_focus_target(pane, Some(surface))?;
                 Ok(json!({"focused": true}))
             }
@@ -470,6 +465,22 @@ impl State {
             self.request_redraw();
         }
         Ok(json!({"changed": changed}))
+    }
+
+    fn app_target(&self, request: &Request) -> Result<(PaneId, WlSurface), RpcError> {
+        let app_id = request.numeric_id("app")?;
+        let surface = self
+            .api
+            .apps
+            .iter()
+            .find_map(|(surface, app)| {
+                (app.id == app_id && surface.is_alive()).then(|| surface.clone())
+            })
+            .ok_or_else(|| RpcError::not_found("app"))?;
+        let pane = self
+            .window_pane_id(&surface)
+            .ok_or_else(|| RpcError::new(-32004, "app has no pane"))?;
+        Ok((pane, surface))
     }
 
     fn api_focus_target(

@@ -423,17 +423,32 @@ impl State {
             spec,
         )?;
         let idle = self.idle();
+        let existing = number
+            .and_then(|n| self.multiplexer.as_ref()?.numbered_tab(n))
+            .filter(|_| !idle);
+        let same_tab = existing.is_some() && number == Some(previous_number);
         if idle {
             self.dismiss_splash();
-        } else {
+        } else if same_tab {
             self.begin_pane_animation();
+        } else {
             self.capture_tab_transition();
         }
         let mux = self
             .multiplexer
             .as_mut()
             .context("multiplexer is not running")?;
-        if let Some(number) = number {
+        if let Some(index) = existing {
+            let grid = if self.space.visible {
+                self.space.layout_size
+            } else {
+                (cols, rows)
+            };
+            let (target, axis) = mux.tab_split(index, grid, self.output_size);
+            mux.split_beside(target, pane, axis)
+                .context("split destination tab")?;
+            mux.select_tab(index);
+        } else if let Some(number) = number {
             mux.add_named_tab(pane, number);
         } else {
             mux.add_tab(pane);
@@ -449,7 +464,11 @@ impl State {
             .unwrap_or("New tab"),
         );
         let new_number = mux.active_tab_number();
-        self.finish_tab_animation(if new_number < previous_number { -1 } else { 1 });
+        if same_tab {
+            self.finish_pane_animation();
+        } else {
+            self.finish_tab_animation(if new_number < previous_number { -1 } else { 1 });
+        }
         self.set_app_focus(None);
         self.resize_terminal()?;
         self.request_redraw();

@@ -11,6 +11,24 @@ pub(crate) enum PaneMove {
 }
 
 impl Multiplexer {
+    pub(crate) fn tab_split(
+        &self,
+        index: usize,
+        grid: (u16, u16),
+        output: (i32, i32),
+    ) -> (PaneId, SplitAxis) {
+        let tab = &self.tabs[index];
+        let target = tab.active_pane;
+        let area = Rect::new(0, 0, grid.0, grid.1);
+        let bounds = tab
+            .arrange(area)
+            .into_iter()
+            .find_map(|(id, rect)| (id == target).then_some(rect))
+            .unwrap_or(area);
+        let axis = SplitAxis::for_pane(bounds, output, grid);
+        (target, axis)
+    }
+
     /// Follow the focused pane to a numbered tab without spawning a new shell.
     pub(crate) fn move_active_to_tab(
         &mut self,
@@ -23,15 +41,7 @@ impl Multiplexer {
             if index == self.active_tab {
                 return false;
             }
-            let tab = &self.tabs[index];
-            let target = tab.active_pane;
-            let area = Rect::new(0, 0, grid.0, grid.1);
-            let bounds = tab
-                .arrange(area)
-                .into_iter()
-                .find_map(|(id, rect)| (id == target).then_some(rect))
-                .unwrap_or(area);
-            let axis = SplitAxis::for_pane(bounds, output, grid);
+            let (target, axis) = self.tab_split(index, grid, output);
             return self.move_beside(pane, target, axis);
         }
 

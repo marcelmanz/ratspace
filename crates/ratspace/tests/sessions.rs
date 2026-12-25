@@ -363,3 +363,30 @@ fn reload_changes_only_the_target_host_and_preserves_live_programs() {
     home.run(&["-s", "work", "reload"]);
     assert_eq!(pane("work")["pid"], original["pid"]);
 }
+
+#[test]
+fn commands_can_share_a_tab_and_move_without_restarting() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false");
+    home.run(&["open", "work"]);
+    let snapshot = || home.run(&["workspace", "snapshot"]);
+    home.fails(&["run", "--tab", "0", "--", "sh"]);
+    home.fails(&["move", "pane-1", "--tab", "0"]);
+    let job = |label| home.run(&["run", "--label", label, "--tab", "5", "--", "sh"]);
+    let a = job("one");
+    let b = job("two");
+    let initial = snapshot();
+    assert_eq!(initial["tabs"].as_array().unwrap().len(), 2);
+    assert_eq!(initial["tabs"][1]["panes"], json!([a["id"], b["id"]]));
+    assert_eq!(initial["tabs"][1]["number"], "5");
+    home.run(&["mode", "space"]);
+    home.run(&["move", "one", "--tab", "1"]);
+    let moved = snapshot();
+    assert_eq!(moved["panes"][1]["pid"], initial["panes"][1]["pid"]);
+    assert_eq!(moved["panes"][1]["tab"], initial["tabs"][0]["id"]);
+    assert_eq!(moved["panes"][1]["space"]["selected"], true);
+    home.run(&["move", b["id"].as_str().unwrap(), "--tab", "1"]);
+    assert_eq!(snapshot()["tabs"].as_array().unwrap().len(), 1);
+    home.fails(&["move", "pane-999", "--tab", "7"]);
+    assert_eq!(snapshot()["tabs"].as_array().unwrap().len(), 1);
+}

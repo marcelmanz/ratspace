@@ -482,6 +482,9 @@ impl Multiplexer {
     }
 
     pub(crate) fn add_named_tab(&mut self, pane: Pane, number: usize) -> PaneId {
+        if self.tabs.len() == 1 && self.active_tab().layout.is_empty() {
+            self.tabs.clear();
+        }
         let pane_id = self.next_pane_id();
         self.insert_pane(pane);
         self.insert_tab(Tab::new(pane_id, number), number);
