@@ -139,17 +139,18 @@
     activeTab = workspaces.indexOf(pane.closest('.workspace'))
   })
   desktop.onkeydown = event => {
-    if (event.altKey && event.key === 'f' && !allPanes.hidden) {
+    if (!event.metaKey) return
+    if (event.key === 'f' && !allPanes.hidden) {
       event.preventDefault()
       if (!event.repeat) toggleOverview()
       return
     }
-    if (event.altKey && ['1', '2'].includes(event.key)) {
+    if (['1', '2'].includes(event.key)) {
       event.preventDefault()
       tabs[Number(event.key) - 1].click()
       return
     }
-    if (event.altKey && (event.key === ' ' || (event.key === 'Enter' && client.contains(event.target)))) {
+    if (event.key === ' ' || (event.key === 'Enter' && client.contains(event.target))) {
       event.preventDefault()
       if (event.repeat) return
       if (event.key === ' ') toggleView()
