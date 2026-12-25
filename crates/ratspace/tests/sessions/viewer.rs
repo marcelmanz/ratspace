@@ -533,3 +533,44 @@ fn reload_updates_shortcuts_and_replaces_the_attached_bar_safely() {
     until(|| !process.exists());
     assert_eq!(home.run(&["session", "inspect", "work"])["attached"], true);
 }
+
+#[test]
+fn sessions_picker_reloads_the_highlighted_host_without_switching() {
+    let home = Home::new();
+    let work = home.run(&["open", "work"]);
+    let peer = Viewer::attach(&work);
+    home.run(&["open", "other"]);
+    home.config("[font");
+    let picker = home.run(&["-s", "work", "component", "run", "sessions"]);
+    let text = || {
+        home.run(&[
+            "-s",
+            "work",
+            "component",
+            "inspect",
+            picker["id"].as_str().unwrap(),
+        ])["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let other = || home.run(&["-s", "other", "pane", "list"])[0].clone();
+    let before = other();
+    let reload = || {
+        peer.key(27, true);
+        peer.key(27, false);
+    };
+    assert!(text().contains("r Reload"));
+    reload();
+    until(|| text().contains("Reload failed"));
+    home.config("font.size = 16.0");
+    reload();
+    until(|| text().contains("Reloaded other"));
+    assert_ne!(other()["geometry"], before["geometry"]);
+    assert_eq!(other()["pid"], before["pid"]);
+    assert_eq!(home.run(&["session", "inspect", "work"])["attached"], true);
+    assert_eq!(
+        home.run(&["session", "inspect", "other"])["attached"],
+        false
+    );
+}

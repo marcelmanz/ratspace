@@ -1,10 +1,7 @@
 //! Pick a session before opening a window or taking control of a VT.
-use crate::{
-    Config,
-    session::{
-        self, Name,
-        picker::{Action, Entry, Mode, Picker, entries},
-    },
+use crate::session::{
+    self, Name,
+    picker::{Action, Entry, Mode, Picker, entries},
 };
 use anyhow::{Result, ensure};
 use crossterm::{
@@ -43,7 +40,7 @@ pub(super) fn pick(mode: Mode) -> Result<Option<Name>> {
         mode == Mode::Open || !initial.is_empty(),
         "no running sessions, start one with ratspace open NAME"
     );
-    let mut picker = Picker::new(mode, None, initial, &Config::load()?.theme)?;
+    let mut picker = Picker::load(mode, None, initial)?;
     let _restore = Restore;
     let mut terminal = ratatui::try_init()?;
     execute!(io::stdout(), EnableMouseCapture)?;
@@ -51,7 +48,7 @@ pub(super) fn pick(mode: Mode) -> Result<Option<Name>> {
     let refresh = Duration::from_secs(2);
     let mut next_list = Instant::now() + refresh;
     let mut next_star = picker
-        .interval
+        .interval()
         .and_then(|interval| Instant::now().checked_add(interval));
     loop {
         if redraw {
@@ -78,7 +75,7 @@ pub(super) fn pick(mode: Mode) -> Result<Option<Name>> {
             picker.animate();
             redraw = true;
             next_star = picker
-                .interval
+                .interval()
                 .and_then(|interval| now.checked_add(interval));
         }
     }

@@ -15,7 +15,7 @@ impl Picker {
         if area.is_empty() {
             return;
         }
-        self.ui.sky(buf, self.tick);
+        self.theme.ui.sky(buf, self.tick);
         if let Some(delete) = &self.deleting {
             self.confirmation_visible = self.draw_confirmation(buf, delete);
             return;
@@ -42,13 +42,13 @@ impl Picker {
             .min(12) as u16;
         let top = (area.height - header - height - footer) / 2;
         let table = Rect::new(left, top + header, width, height);
-        let text = Style::default().fg(self.ui.text);
-        let muted = text.fg(self.ui.muted);
-        let accent = text.fg(self.accent);
+        let text = Style::default().fg(self.theme.ui.text);
+        let muted = text.fg(self.theme.ui.muted);
+        let accent = text.fg(self.theme.accent);
         // Keep the starfield clear of the wordmark, labels and prompt.
         let panel = Rect::new(left, top, width, header + height + footer);
         Clear.render(panel, buf);
-        buf.set_style(panel, text.bg(self.ui.background()));
+        buf.set_style(panel, text.bg(self.theme.ui.background()));
         if logo {
             ui::wordmark(buf, top, text.bold());
         }
@@ -76,7 +76,7 @@ impl Picker {
                     x + 2,
                     y,
                     "─".repeat((right - x - 2) as usize),
-                    text.fg(self.ui.active),
+                    text.fg(self.theme.ui.active),
                 );
                 buf.set_string(right, y, counter, muted);
             }
@@ -110,18 +110,21 @@ impl Picker {
                 let gap = if used == 0 {
                     ""
                 } else if width < 27 {
-                    "  "
+                    " "
                 } else {
                     "   "
                 };
                 if used + gap.len() + key.chars().count() + 1 + action.len() <= width as usize {
                     hints.push_span(gap);
-                    hints.push_span(key.fg(self.accent));
-                    hints.push_span(format!(" {action}").fg(self.ui.muted));
+                    hints.push_span(key.fg(self.theme.accent));
+                    hints.push_span(format!(" {action}").fg(self.theme.ui.muted));
                 }
             };
             if self.count() > 0 {
                 add(if width < 27 { "↵" } else { "Enter" }, action);
+            }
+            if matches!(self.sessions.get(self.selected), Some(Entry::Live(_))) {
+                add("r", "Reload");
             }
             if self.selected < self.sessions.len() {
                 add("d", "Delete");
@@ -133,12 +136,16 @@ impl Picker {
                 add("↑↓", "Select");
             }
             add("Esc", "Cancel");
-            let line = match &self.error {
-                Some(error) => Line::from(error.as_str()).fg(self.accent),
+            let line = match &self.message {
+                Some(message) => Line::from(message.as_str()).fg(self.theme.accent),
                 None => hints,
             };
-            line.centered()
-                .render(Rect::new(left, panel.bottom() - 1, width, 1), buf);
+            let line = if line.width() <= width as usize {
+                line.centered()
+            } else {
+                line
+            };
+            line.render(Rect::new(left, panel.bottom() - 1, width, 1), buf);
         }
     }
 
@@ -175,7 +182,9 @@ impl Picker {
         Clear.render(panel, buf);
         buf.set_style(
             panel,
-            Style::default().bg(self.ui.background()).fg(self.ui.text),
+            Style::default()
+                .bg(self.theme.ui.background())
+                .fg(self.theme.ui.text),
         );
         let row = |y| Rect::new(panel.x, y, width, 1);
         // Never allow confirmation if a clipped name could identify the wrong desktop.
@@ -192,20 +201,20 @@ impl Picker {
             name.as_str()
         };
         Line::from(label)
-            .fg(self.accent)
+            .fg(self.theme.accent)
             .bold()
             .centered()
             .render(row(panel.y), buf);
         Line::from(warning).centered().render(row(panel.y + 1), buf);
         let actions = if width >= 19 {
             Line::from(vec![
-                "y".fg(self.accent),
+                "y".fg(self.theme.accent),
                 " Delete   ".into(),
-                "n".fg(self.accent),
+                "n".fg(self.theme.accent),
                 " Cancel".into(),
             ])
         } else {
-            Line::from("Delete? y/N").fg(self.accent)
+            Line::from("Delete? y/N").fg(self.theme.accent)
         };
         actions.centered().render(row(panel.bottom() - 1), buf);
         true
@@ -213,11 +222,11 @@ impl Picker {
 
     fn draw_row(&self, buf: &mut Buffer, row: Rect, index: usize) {
         let selected = index == self.selected;
-        let text = Style::default().fg(self.ui.text);
-        let muted = text.fg(self.ui.muted);
-        let accent = text.fg(self.accent);
+        let text = Style::default().fg(self.theme.ui.text);
+        let muted = text.fg(self.theme.ui.muted);
+        let accent = text.fg(self.theme.accent);
         if selected {
-            buf.set_style(row, text.bg(self.ui.selected));
+            buf.set_style(row, text.bg(self.theme.ui.selected));
         }
         let inset = if row.width >= 8 { 3 } else { 0 };
         let x = row.x + inset;
@@ -233,11 +242,11 @@ impl Picker {
                 "Detached"
             };
             let dot = if label == "Current" {
-                self.accent
+                self.theme.accent
             } else if s.attached() || matches!(s, Entry::Saved(_)) {
-                self.ui.muted
+                self.theme.ui.muted
             } else {
-                self.available
+                self.theme.available
             };
             let mut end = row.right();
             if row.width >= 23 {

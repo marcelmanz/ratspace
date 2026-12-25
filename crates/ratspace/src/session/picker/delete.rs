@@ -64,7 +64,7 @@ impl Picker {
                         self.sessions.remove(self.selected);
                         self.selected = self.selected.min(self.count().saturating_sub(1));
                     }
-                    Err(e) => self.error = Some(e.to_string()),
+                    Err(e) => self.message = Some(e.to_string()),
                 }
             }
             KeyCode::Esc | KeyCode::Enter | KeyCode::Char('n' | 'N') => self.deleting = None,

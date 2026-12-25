@@ -31,6 +31,13 @@ Switching keeps the same window or console. The session you leave keeps
 running. If you started with plain `ratspace`, detaching from the named
 session takes you back to your original desktop.
 
+## Reload settings
+
+Highlight a running session and press <kbd>r</kbd> in **Sessions**, `ratspace open`
+or `ratspace attach`. You can also run `ratspace -s work reload` from any terminal.
+The desktop applies your [config](./#configuration) without switching
+sessions or restarting programs.
+
 ## Delete a session
 
 Highlight a session in the Sessions component, `ratspace open` or `ratspace attach`.

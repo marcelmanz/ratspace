@@ -4,6 +4,7 @@
 
 - **[Persistent sessions](https://ratspace.io/docs/sessions.html)** keep terminals, graphical apps and components running after you detach with `Leader+D`.
 - The **[session switcher](https://ratspace.io/docs/sessions.html#switch-sessions)** lets you switch desktops from the CLI or the Sessions component.
+- **[Live config reload](https://ratspace.io/docs/sessions.html#reload-settings)** applies edits with `ratspace reload` or `r` in the session picker.
 - **[Session resurrection](https://ratspace.io/docs/sessions.html#restore-after-a-restart)** restores tabs, layouts, directories, Space positions and component connections after a reboot.
 - **[Command recovery](https://ratspace.io/docs/sessions.html#resume-a-command)** asks before resuming Codex, Claude Code or commands saved with `--resume`.
 - **[Headless mode](https://ratspace.io/docs/sessions.html#run-without-a-display)** runs desktops without a display. Detached sessions use less CPU and memory.

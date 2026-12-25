@@ -6,12 +6,13 @@ use delete::Deletion;
 
 use super::{Info, Name};
 use crate::{
-    config::ThemeConfig,
+    config::{Config, ThemeConfig},
     ui::{self, UiPalette},
 };
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::{layout::Rect, style::Color};
-use std::time::Duration;
+use ratspace_component::workspace::request;
+use std::{os::unix::net::UnixStream, time::Duration};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -71,22 +72,39 @@ pub(crate) struct Picker {
     editing: bool,
     deleting: Option<Deletion>,
     confirmation_visible: bool,
-    pub error: Option<String>,
+    pub message: Option<String>,
+    theme: PickerTheme,
+    tick: u8,
+}
+
+struct PickerTheme {
     ui: UiPalette,
     accent: Color,
     available: Color,
-    tick: u8,
-    pub interval: Option<Duration>,
+    interval: Option<Duration>,
+}
+
+impl PickerTheme {
+    fn new(theme: &ThemeConfig) -> anyhow::Result<Self> {
+        Ok(Self {
+            ui: UiPalette::new(theme)?,
+            accent: ui::color(&theme.normal.yellow)?,
+            available: ui::color(&theme.normal.green)?,
+            interval: theme.space.interval(),
+        })
+    }
 }
 
 impl Picker {
-    pub fn new(
-        mode: Mode,
-        current: Option<Name>,
-        sessions: Vec<Entry>,
-        theme: &ThemeConfig,
-    ) -> anyhow::Result<Self> {
-        let ui = UiPalette::new(theme)?;
+    pub fn load(mode: Mode, current: Option<Name>, sessions: Vec<Entry>) -> anyhow::Result<Self> {
+        // Keep the picker usable while fixing an invalid configuration.
+        let theme = Config::load()
+            .and_then(|config| PickerTheme::new(&config.theme))
+            .or_else(|_| PickerTheme::new(&Config::builtin()?.theme))?;
+        Ok(Self::new(mode, current, sessions, theme))
+    }
+
+    fn new(mode: Mode, current: Option<Name>, sessions: Vec<Entry>, theme: PickerTheme) -> Self {
         let selected = sessions
             .iter()
             .position(|s| !s.attached() && Some(s.name()) != current.as_ref())
@@ -95,7 +113,7 @@ impl Picker {
             } else {
                 sessions.len()
             });
-        Ok(Self {
+        Self {
             mode,
             current,
             sessions,
@@ -106,19 +124,18 @@ impl Picker {
             editing: mode == Mode::Open,
             deleting: None,
             confirmation_visible: false,
-            error: None,
-            accent: ui::color(&theme.normal.yellow)?,
-            available: ui::color(&theme.normal.green)?,
-            interval: ui
-                .animate_stars
-                .then(|| Duration::from_millis(theme.space.twinkle_interval_ms.max(50))),
-            ui,
+            message: None,
+            theme,
             tick: 0,
-        })
+        }
+    }
+
+    pub fn interval(&self) -> Option<Duration> {
+        self.theme.interval
     }
 
     pub fn animate(&mut self) {
-        if self.interval.is_some() {
+        if self.interval().is_some() {
             self.tick = self.tick.wrapping_add(1);
         }
     }
@@ -141,7 +158,7 @@ impl Picker {
             && !delete.matches(self.sessions.get(self.selected))
         {
             self.deleting = None;
-            self.error = Some("Session changed, select it again".into());
+            self.message = Some("Session changed, select it again".into());
         }
         true
     }
@@ -170,7 +187,7 @@ impl Picker {
                 return Action::Cancel;
             }
             if session.attached() {
-                self.error = Some(format!("In use. Run ratspace detach {}", session.name()));
+                self.message = Some(format!("In use. Run ratspace detach {}", session.name()));
                 return Action::Redraw;
             }
             if matches!(session, Entry::Saved(_)) {
@@ -184,7 +201,7 @@ impl Picker {
         if let Ok(name) = self.name.parse() {
             return Action::Create(name);
         }
-        self.error = Some("Type a session name first".into());
+        self.message = Some("Type a session name first".into());
         Action::Redraw
     }
 
@@ -198,16 +215,35 @@ impl Picker {
                 if k.code == Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                     return Action::Cancel;
                 }
+                if k.code == Char('r')
+                    && k.modifiers.is_empty()
+                    && let Some(Entry::Live(info)) = self.sessions.get(self.selected)
+                {
+                    if k.kind != KeyEventKind::Press {
+                        return Action::Ignore;
+                    }
+                    let result = UnixStream::connect(&info.socket).and_then(|stream| {
+                        request(stream, "config.reload", &serde_json::json!({}))
+                    });
+                    self.message = Some(match result {
+                        Ok(_) => format!("Reloaded {}", info.name),
+                        Err(error) => format!(
+                            "Reload failed. {}",
+                            error.to_string().lines().next().unwrap_or_default()
+                        ),
+                    });
+                    return Action::Redraw;
+                }
                 if matches!(k.code, Char('d') | Delete)
                     && k.modifiers.is_empty()
                     && k.kind == KeyEventKind::Press
                     && let Some(entry) = self.sessions.get(self.selected)
                 {
-                    self.error = None;
+                    self.message = None;
                     self.confirmation_visible = false;
                     match Deletion::prepare(entry) {
                         Ok(delete) => self.deleting = Some(delete),
-                        Err(e) => self.error = Some(e.to_string()),
+                        Err(e) => self.message = Some(e.to_string()),
                     }
                     return Action::Redraw;
                 }
@@ -222,7 +258,7 @@ impl Picker {
                     self.selected = self.offset + usize::from(mouse.row - self.rows.y);
                     self.editing = self.mode == Mode::Open || self.selected == self.sessions.len();
                     if self.selected == self.sessions.len() {
-                        self.error = None;
+                        self.message = None;
                         return Action::Redraw;
                     }
                     Enter
@@ -232,7 +268,7 @@ impl Picker {
             Event::Resize(..) => return Action::Redraw,
             _ => return Action::Ignore,
         };
-        self.error = None;
+        self.message = None;
         let last = self.count().saturating_sub(1);
         let navigating = !self.editing;
         match key {
@@ -299,9 +335,8 @@ mod tests {
     }
 
     fn picker(mode: Mode, sessions: Vec<Entry>) -> Picker {
-        let config: crate::Config =
-            toml::from_str(include_str!("../../../config/ratspace.toml")).unwrap();
-        Picker::new(mode, None, sessions, &config.theme).unwrap()
+        let theme = PickerTheme::new(&Config::builtin().unwrap().theme).unwrap();
+        Picker::new(mode, None, sessions, theme)
     }
 
     #[test]
@@ -316,7 +351,7 @@ mod tests {
         assert!(matches!(picker.choose(), Action::Create(name) if name.as_str() == "lab"));
         picker.refresh(vec![info("lab", true)]);
         assert!(matches!(picker.choose(), Action::Redraw));
-        assert!(picker.error.unwrap().contains("ratspace detach lab"));
+        assert!(picker.message.unwrap().contains("ratspace detach lab"));
     }
 
     #[test]
@@ -376,7 +411,7 @@ mod tests {
             }
             p.refresh(vec![replacement]);
             assert!(p.deleting.is_none());
-            assert!(p.error.is_some());
+            assert!(p.message.is_some());
         }
     }
 
@@ -397,17 +432,19 @@ mod tests {
     }
 
     #[test]
-    fn a_new_session_name_can_start_with_d() {
+    fn a_new_session_name_can_start_with_a_picker_shortcut() {
         for mode in [Mode::Open, Mode::Switch] {
-            let mut p = picker(mode, vec![info("work", false)]);
-            p.event(Event::Key(KeyCode::End.into()));
-            if mode == Mode::Switch {
-                p.event(Event::Key(KeyCode::Enter.into()));
+            for name in ["red", "dynamic"] {
+                let mut p = picker(mode, vec![info("work", false)]);
+                p.event(Event::Key(KeyCode::End.into()));
+                if mode == Mode::Switch {
+                    p.event(Event::Key(KeyCode::Enter.into()));
+                }
+                for c in name.chars() {
+                    p.event(Event::Key(KeyCode::Char(c).into()));
+                }
+                assert!(matches!(p.choose(), Action::Create(draft) if draft.as_str() == name));
             }
-            for c in "dynamic".chars() {
-                p.event(Event::Key(KeyCode::Char(c).into()));
-            }
-            assert!(matches!(p.choose(),Action::Create(name) if name.as_str()=="dynamic"));
         }
     }
 

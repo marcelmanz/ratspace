@@ -1,10 +1,7 @@
 //! A temporary session switcher. The viewer stays in the same window or VT.
-use crate::{
-    Config,
-    session::{
-        Info, Name,
-        picker::{Action, Entry, Mode, Picker, entries},
-    },
+use crate::session::{
+    Info, Name,
+    picker::{Action, Entry, Mode, Picker, entries},
 };
 use ratspace_component::prelude::*;
 use serde_json::json;
@@ -21,12 +18,7 @@ fn sessions() -> anyhow::Result<Vec<Entry>> {
 pub(super) fn run() -> anyhow::Result<()> {
     let current: Option<Info> =
         serde_json::from_value(workspace::call("session.get", &json!({}))?)?;
-    let picker = Picker::new(
-        Mode::Switch,
-        current.map(|info| info.name),
-        sessions()?,
-        &Config::load()?.theme,
-    )?;
+    let picker = Picker::load(Mode::Switch, current.map(|info| info.name), sessions()?)?;
     ratspace_component::run(picker)?;
     Ok(())
 }
@@ -56,7 +48,7 @@ impl Component for Picker {
         };
         match result {
             Ok(()) => std::process::exit(0),
-            Err(error) => self.error = Some(error.to_string()),
+            Err(error) => self.message = Some(error.to_string()),
         }
         true
     }
@@ -64,9 +56,9 @@ impl Component for Picker {
     fn tick(&mut self) -> bool {
         self.animate();
         match sessions() {
-            Ok(sessions) => self.refresh(sessions) || self.interval.is_some(),
+            Ok(sessions) => self.refresh(sessions) || self.interval().is_some(),
             Err(error) => {
-                self.error = Some(error.to_string());
+                self.message = Some(error.to_string());
                 true
             }
         }
