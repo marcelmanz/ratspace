@@ -23,6 +23,9 @@ without a name. Select a session and press <kbd>Enter</kbd> to switch.
 Press <kbd>r</kbd> to reload a running session's [configuration](./#configuration).
 In the Sessions component, press <kbd>n</kbd> to create a session.
 
+To delete the selected session, press <kbd>d</kbd> and confirm with <kbd>y</kbd>.
+This stops its programs and removes the saved layout. Your project files stay on disk.
+
 ## Restore after a restart
 
 After a reboot or `ratspace session stop work`, run `ratspace open work`.
@@ -55,11 +58,6 @@ alone for a shell. Ratspace saves arguments in plain text, so keep secrets out o
 | Stop programs and save the layout | `ratspace session stop work` |
 
 Run `ratspace session --help` for more commands.
-
-### Delete a session
-
-Select a session in the picker, press <kbd>d</kbd> and confirm with <kbd>y</kbd>.
-This stops its programs and deletes the saved layout. Your project files stay on disk.
 
 ## Run without a display
 
