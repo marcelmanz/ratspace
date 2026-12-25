@@ -567,12 +567,6 @@ impl State {
                     self.stop_with_error(error.context("move space camera"));
                 }
             }
-            Some(action) if action.tab_number().is_some() => {
-                match self.select_numbered_tab(action.tab_number().unwrap()) {
-                    Ok(changed) => numbered_tab_changed = changed,
-                    Err(error) => self.stop_with_error(error.context("select tab")),
-                }
-            }
             Some(MultiplexerAction::ResetView) => {
                 if self.space.visible
                     && let Err(error) = self.reset_space_camera(false)
@@ -706,7 +700,19 @@ impl State {
                     self.stop_with_error(error.context("change terminal font size"));
                 }
             }
-            _ => {}
+            Some(action) => {
+                if let Some(number) = action.move_to_tab_number() {
+                    if let Err(error) = self.move_pane_to_tab(number) {
+                        self.stop_with_error(error.context("move pane to tab"));
+                    }
+                } else if let Some(number) = action.tab_number() {
+                    match self.select_numbered_tab(number) {
+                        Ok(changed) => numbered_tab_changed = changed,
+                        Err(error) => self.stop_with_error(error.context("select tab")),
+                    }
+                }
+            }
+            None => {}
         }
         if self.shell_closed {
             return vt_switch;

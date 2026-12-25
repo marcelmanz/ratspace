@@ -177,14 +177,11 @@ impl PaneMode {
         };
         // Mode toggles stay available, but ordinary shortcuts like Leader+H
         // must not steal direction keys while the leader is held.
-        if let Some(binding) = bindings.find(|b| b.key == key && b.modifiers == modifiers)
-            && matches!(binding.action, MoveMode | ResizeMode)
-        {
-            return Some(if binding.action == toggle {
-                exit
-            } else {
-                binding.action
-            });
+        let shortcut = bindings
+            .find(|b| b.key == key && b.modifiers == modifiers)
+            .map(|b| b.action);
+        if let Some(action @ (MoveMode | ResizeMode)) = shortcut {
+            return Some(if action == toggle { exit } else { action });
         }
         modal
             .keys
@@ -196,6 +193,7 @@ impl PaneMode {
             })
             .map(|binding| binding.action)
             .or_else(|| (key == KeyCode::Esc).then_some(exit))
+            .or_else(|| shortcut.filter(|a| self == Self::Move && a.move_to_tab_number().is_some()))
     }
 }
 
@@ -380,6 +378,12 @@ mod tests {
         for in_space in [false, true] {
             let bindings = || space.keys.iter().filter(|_| in_space).chain(&mux.keys);
             let action = |key, mods| PaneMode::Move.action(key, mods, bindings(), &movement);
+            for n in 1..=9 {
+                let key = KeyCode::Char(char::from_digit(n, 10).unwrap());
+                let binding = action(key, mux.leader | KeyModifiers::SHIFT).unwrap();
+                assert_eq!(binding.move_to_tab_number(), Some(n as usize));
+                assert_eq!(action(key, KeyModifiers::SHIFT), None);
+            }
             let m = KeyCode::Char('m');
             assert_eq!(action(m, mux.leader), Some(ExitMove));
             assert_eq!(action(m, KeyModifiers::NONE), None);

@@ -104,6 +104,7 @@ Hold <kbd>Super</kbd> and press a key.
 | <kbd>M</kbd> / <kbd>R</kbd> | Move or resize a pane |
 | <kbd>T</kbd> / <kbd>X</kbd> | Open or close a tab |
 | <kbd>1</kbd> to <kbd>9</kbd> | Switch to a tab or create it |
+| <kbd>Shift</kbd> + <kbd>1</kbd> to <kbd>9</kbd> | Move the focused pane to an existing or new tab and follow it |
 | <kbd>Enter</kbd> | Switch between an app and its shell |
 | <kbd>W</kbd> | Close the app window |
 | <kbd>C</kbd> | Open the [component picker](components.md#open-a-component) |

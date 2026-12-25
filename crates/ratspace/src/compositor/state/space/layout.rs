@@ -140,6 +140,63 @@ impl State {
         Ok(())
     }
 
+    /// Rejoin the destination group even if the pane had a pinned position.
+    pub(in crate::compositor::state) fn relocate_space_pane(&mut self, pane: PaneId) {
+        self.space.drag = None;
+        self.space.handle = None;
+        self.space.wire = None;
+        self.space.before_fullscreen = None;
+        let target = Target::Terminal(pane);
+        self.space.items.retain(|item| item.target != target);
+        self.sync_space_layout();
+        self.space.terminal_entrances.remove(&pane);
+
+        // A manually arranged tab may be far from its automatic grid position.
+        // Place the incoming pane just beyond its right edge.
+        let Some(mux) = &self.multiplexer else { return };
+        let Some(item) = self.space.item(&target) else {
+            return;
+        };
+        let others = self
+            .space
+            .items
+            .iter()
+            .filter(|other| matches!(other.target, Target::Terminal(id) if id != pane));
+        let (mut x, y) = others
+            .clone()
+            .filter_map(|other| {
+                let Target::Terminal(id) = other.target else {
+                    return None;
+                };
+                (other.moved && mux.pane_is_visible(id))
+                    .then(|| (other.x + f64::from(other.width) + 6., other.y))
+            })
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .unwrap_or((item.x, item.y));
+
+        // A pinned pane from another tab can occupy the new slot.
+        let mut row: Vec<_> = others
+            .filter(|other| {
+                other.y < y + f64::from(item.height) && other.y + f64::from(other.height) > y
+            })
+            .collect();
+        row.sort_unstable_by(|a, b| a.x.total_cmp(&b.x));
+        for other in row {
+            if x + f64::from(item.width) <= other.x {
+                break;
+            }
+            let right = other.x + f64::from(other.width);
+            if right > x {
+                x = right + 6.;
+            }
+        }
+        if (x, y) != (item.x, item.y) {
+            self.move_space_item(&target, (x - item.x, y - item.y));
+        }
+        self.raise_space_pane(&target);
+        self.follow_space_pane();
+    }
+
     /// Keep a keyboard-created pane inside the current viewport. Prefer free
     /// space next to its source, even when the source has been moved by hand.
     fn place_split(&mut self, parent: PaneId, id: PaneId) {

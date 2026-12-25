@@ -90,6 +90,15 @@ impl Viewer {
     fn key(&self, code: u32, pressed: bool) {
         self.send(json!({"Key":{"code":code,"pressed":pressed,"time":123456}}));
     }
+
+    fn move_to_tab(&self, number: u32) {
+        self.key(SUPER_L, true);
+        self.key(50, true); // Shift
+        self.key(9 + number, true);
+        self.key(9 + number, false);
+        self.key(50, false);
+        self.key(SUPER_L, false);
+    }
 }
 
 #[test]
@@ -363,6 +372,66 @@ fn sessions_component_switches_and_closes_its_own_pane() {
             .len()
             == 1
     });
+}
+
+#[test]
+fn numbered_moves_follow_the_same_live_pane_and_preserve_links() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false");
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    let snapshot = || home.run(&["workspace", "snapshot"]);
+    home.run(&["component", "run", "explorer", "--pane", "pane-1"]);
+    home.run(&["pane", "focus", "pane-1"]);
+    let before = snapshot();
+
+    // Moving the founding pane must not reuse the original tab's ID.
+    peer.move_to_tab(9);
+    until(|| snapshot()["tabs"][1]["number"] == "9");
+    let split = snapshot();
+    assert_eq!(split["tabs"][0]["id"], before["tabs"][0]["id"]);
+    assert_ne!(split["tabs"][0]["id"], split["tabs"][1]["id"]);
+    assert_eq!(split["tabs"][0]["panes"], json!(["pane-2"]));
+    assert_eq!(split["tabs"][1]["panes"], json!(["pane-1"]));
+    assert_eq!(split["panes"][0]["focused"], true);
+    assert_eq!(split["panes"][0]["pid"], before["panes"][0]["pid"]);
+    assert_eq!(split["panes"][1]["source_pane"], "pane-1");
+    home.run(&["session", "save", "work"]);
+
+    home.run(&["mode", "space"]);
+    let old_position = snapshot()["panes"][0]["space"]["x"].clone();
+    peer.move_to_tab(1);
+    until(|| snapshot()["tabs"].as_array().unwrap().len() == 1);
+    let joined = snapshot();
+    assert_eq!(joined["tabs"][0]["id"], before["tabs"][0]["id"]);
+    assert_eq!(joined["panes"][0]["focused"], true);
+    assert_eq!(joined["panes"][0]["space"]["selected"], true);
+    assert_ne!(joined["panes"][0]["space"]["x"], old_position);
+    assert_eq!(joined["panes"][1]["pid"], before["panes"][1]["pid"]);
+    assert_eq!(joined["panes"][1]["source_pane"], "pane-1");
+    home.run(&["mode", "multiplexer"]);
+    assert_eq!(snapshot()["panes"][0]["focused"], true);
+}
+
+#[test]
+fn numbered_moves_keep_the_focused_wayland_window_with_its_shell() {
+    let home = Home::new();
+    let info = home.run(&["open", "work", "--size", "1280x720"]);
+    client::exercise(
+        UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+        || {
+            let peer = Viewer::attach(&info);
+            let snapshot = || home.run(&["workspace", "snapshot"]);
+            let original = snapshot();
+            peer.move_to_tab(3);
+            until(|| snapshot()["tabs"][0]["number"] == "3");
+            let moved = snapshot();
+            assert_eq!(moved["panes"][0]["pid"], original["panes"][0]["pid"]);
+            assert_eq!(moved["apps"][0]["id"], original["apps"][0]["id"]);
+            assert_eq!(moved["apps"][0]["pane"], "pane-1");
+            assert_eq!(moved["apps"][0]["focused"], true);
+            home.run(&["close", "pane-1"]);
+        },
+    );
 }
 
 #[test]
