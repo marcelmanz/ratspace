@@ -106,6 +106,15 @@ impl State {
                                 .send(state.api_subscribe(request, subscription));
                             return;
                         }
+                        server::Transport::Reload(config) => {
+                            let Some(handle) = handle.upgrade() else {
+                                return;
+                            };
+                            state
+                                .reload_config(*config, &handle)
+                                .map(|()| json!({"reloaded": true}))
+                                .map_err(|error| RpcError::new(-32000, format!("{error:#}")))
+                        }
                         server::Transport::Switch(socket) => {
                             let Some(handle) = handle.upgrade() else {
                                 return;
@@ -248,6 +257,7 @@ impl State {
             "api.list" => Ok(json!([
                 {"method":"ping", "description":"Check the API version"},
                 {"method":"api.list", "description":"List API methods"},
+                {"method":"config.reload", "description":"Reload the running desktop's configuration"},
                 {"method":"session.save", "description":"Save this desktop to disk"},
                 {"method":"session.saved", "description":"List saved desktop names"},
                 {"method":"session.forget", "description":"Forget a stopped desktop by name"},

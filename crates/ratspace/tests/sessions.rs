@@ -286,3 +286,80 @@ fn failed_startup_leaves_the_name_available() {
     fs::remove_file(config).unwrap();
     home.run(&["session", "create", "work"]);
 }
+
+impl Home {
+    fn config(&self, toml: &str) {
+        let dir = self.0.path().join("ratspace");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("ratspace.toml"), toml).unwrap();
+    }
+}
+
+#[test]
+fn reload_changes_only_the_target_host_and_preserves_live_programs() {
+    let home = Home::new();
+    let work = home.run(&["open", "work"]);
+    home.run(&["open", "other"]);
+    let pane = |name| home.run(&["-s", name, "pane", "list"])[0].clone();
+    let original = pane("work");
+    home.config(
+        r#"
+        [font]
+        size = 16.0
+        [env]
+        RELOADED = "yes"
+        RATSPACE_SOCKET = "/wrong"
+        RATSPACE_BIN = "/wrong"
+    "#,
+    );
+    // The host reads its own file even if the caller uses a different config directory.
+    let output = home
+        .command(&["-s", "work", "reload"])
+        .env("XDG_CONFIG_HOME", "/nonexistent")
+        .env("XDG_CONFIG_DIRS", "/nonexistent")
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        serde_json::from_slice::<Value>(&output.stdout).unwrap(),
+        json!({"reloaded":true})
+    );
+    let current = pane("work");
+    assert_eq!(current["pid"], original["pid"]);
+    assert_ne!(current["geometry"], original["geometry"]);
+    assert_eq!(pane("other")["geometry"], original["geometry"]);
+    for bad in [
+        "[font",
+        "font.size = nan",
+        "font.size = 23.0\n[bindings.multiplexer]\nleader = 'bogus'",
+        "font.size = 23.0\ntheme.normal.red = 'nope'",
+        "font.size = 23.0\ncompositor.style.active_border_color = 'nope'",
+        "font.size = 23.0\nenv.'invalid=name' = 'bad'",
+    ] {
+        home.config(bad);
+        home.fails(&["-s", "work", "reload"]);
+        assert_eq!(pane("work")["geometry"], current["geometry"]);
+    }
+    home.run(&[
+        "-s",
+        "work",
+        "run",
+        "--",
+        "sh",
+        "-c",
+        r#"printf '%s %s %s' "$RELOADED" "$RATSPACE_SOCKET" "$RATSPACE_BIN" > "$HOME/probe""#,
+    ]);
+    let probe = home.0.path().join("probe");
+    until(|| fs::read_to_string(&probe).is_ok_and(|s| !s.is_empty()));
+    assert_eq!(
+        fs::read_to_string(probe).unwrap(),
+        format!(
+            "yes {} {}",
+            work["socket"].as_str().unwrap(),
+            env!("CARGO_BIN_EXE_ratspace")
+        )
+    );
+    fs::remove_file(home.0.path().join("ratspace/ratspace.toml")).unwrap();
+    home.run(&["-s", "work", "reload"]);
+    assert_eq!(pane("work")["pid"], original["pid"]);
+}

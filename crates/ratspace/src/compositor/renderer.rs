@@ -13,7 +13,7 @@ use smithay::backend::renderer::element::memory::MemoryRenderBuffer;
 use smithay::utils::Rectangle;
 
 use crate::{
-    config::{BarConfig, FontConfig, StatusColors, ThemeConfig, UiThemeConfig},
+    config::{Config, StatusColors, UiThemeConfig},
     multiplexer::{Multiplexer, MultiplexerAction, Pane, PaneId},
     terminal::{buffer::Buffer, status::State as ProgramState},
 };
@@ -200,6 +200,7 @@ fn draw_space_frame(
     put(right, bottom, symbols.bottom_right);
 }
 
+#[derive(PartialEq)]
 struct BarPalette {
     text: Color,
     muted: Color,
@@ -251,6 +252,7 @@ pub(super) struct TerminalRenderer {
     pane_style: PaneStyle,
     font_size: f32,
     default_font_size: f32,
+    bar_font_size: f32,
 }
 
 impl TerminalRenderer {
@@ -518,11 +520,12 @@ impl TerminalRenderer {
     pub(super) fn new(
         width: i32,
         height: i32,
-        font: &FontConfig,
-        bar: &BarConfig,
-        theme: &ThemeConfig,
+        config: &Config,
         pane_style: PaneStyle,
     ) -> Result<Self> {
+        let Config {
+            font, bar, theme, ..
+        } = config;
         let palette = Palette::new(theme)?;
         let ui = UiPalette::new(theme)?;
         let bar_palette = BarPalette::new(&theme.bar)?;
@@ -568,6 +571,7 @@ impl TerminalRenderer {
             pane_style,
             font_size: font.size,
             default_font_size: font.size,
+            bar_font_size: bar.font_size.unwrap_or(font.size),
         })
     }
 
@@ -607,6 +611,22 @@ impl TerminalRenderer {
         self.renderer.set_font_size(size)?;
         self.font_size = size;
         Ok(true)
+    }
+
+    /// Keep font and glyph caches for input, environment and status-only edits.
+    pub(super) fn matches_config(&self, config: &Config, style: PaneStyle) -> Result<bool> {
+        Ok(self.default_font_size == config.font.size
+            && self.bar_font_size == config.bar.font_size.unwrap_or(config.font.size)
+            && self.font_family == config.font.family
+            && self.status_colors == config.bar.status_colors
+            && self.pane_style == style
+            && self.palette == Palette::new(&config.theme)?
+            && self.ui == UiPalette::new(&config.theme)?
+            && self.bar == BarPalette::new(&config.theme.bar)?)
+    }
+
+    pub(super) fn default_font_size(&self) -> f32 {
+        self.default_font_size
     }
 
     pub(super) fn font_size(&self) -> f32 {

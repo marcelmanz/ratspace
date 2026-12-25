@@ -57,58 +57,82 @@ pub(super) struct BarAnimation {
     status: Fade,
 }
 
+/// Keep the event registration and its process alive for exactly the same lifetime.
+pub(super) struct StatusSource {
+    pub(super) provider: status::Provider,
+    handle: LoopHandle<'static, State>,
+    token: RegistrationToken,
+}
+
+impl Drop for StatusSource {
+    fn drop(&mut self) {
+        self.handle.remove(self.token);
+    }
+}
+
+impl StatusSource {
+    pub(super) fn start(
+        handle: &LoopHandle<'static, State>,
+        command: &[String],
+    ) -> Result<Option<Self>> {
+        let Some((provider, channel)) = status::Provider::spawn(command)? else {
+            return Ok(None);
+        };
+        let token = handle
+            .insert_source(channel, |event, _, state| match event {
+                Event::Msg(status::Event::Header(clicks)) => {
+                    if let Some(source) = &mut state.status_provider {
+                        source.provider.enable_clicks(clicks);
+                    }
+                }
+                Event::Msg(status::Event::Blocks(blocks)) => {
+                    if state.status_blocks != blocks {
+                        if blocks.is_empty() {
+                            state.status_ready_at = None;
+                        } else if state.status_blocks.is_empty() {
+                            state.status_ready_at = Some(Instant::now());
+                        }
+                        state.status_blocks = blocks;
+                        if state.bar_status_requested() {
+                            if let Err(error) = state.redraw_terminal() {
+                                state.stop_with_error(error);
+                            }
+                            state.request_redraw();
+                        }
+                    }
+                }
+                Event::Msg(status::Event::End(error)) => {
+                    eprintln!("ratspace: {error}");
+                    state.status_provider = None;
+                    state.status_blocks.clear();
+                    state.status_ready_at = None;
+                    if state.bar_status_requested() {
+                        if let Err(error) = state.redraw_terminal() {
+                            state.stop_with_error(error);
+                        }
+                        state.request_redraw();
+                    }
+                }
+                Event::Closed => {}
+            })
+            .map_err(|error| anyhow!("watch status command: {error:?}"))?;
+        Ok(Some(Self {
+            provider,
+            handle: handle.clone(),
+            token,
+        }))
+    }
+}
+
 impl State {
+    // An unavailable optional status program must not prevent starting a desktop.
     pub(super) fn start_status(
         handle: &LoopHandle<'static, Self>,
-        bar_command: &[String],
-    ) -> Result<Option<(status::Provider, RegistrationToken)>> {
-        Ok(match status::Provider::spawn(bar_command) {
-            Ok(Some((provider, channel))) => {
-                let token = handle
-                    .insert_source(channel, |event, _, state| match event {
-                        Event::Msg(status::Event::Header(clicks)) => {
-                            if let Some(provider) = &mut state.status_provider {
-                                provider.enable_clicks(clicks);
-                            }
-                        }
-                        Event::Msg(status::Event::Blocks(blocks)) => {
-                            if state.status_blocks != blocks {
-                                if blocks.is_empty() {
-                                    state.status_ready_at = None;
-                                } else if state.status_blocks.is_empty() {
-                                    state.status_ready_at = Some(Instant::now());
-                                }
-                                state.status_blocks = blocks;
-                                if state.bar_status_requested() {
-                                    if let Err(error) = state.redraw_terminal() {
-                                        state.stop_with_error(error);
-                                    }
-                                    state.request_redraw();
-                                }
-                            }
-                        }
-                        Event::Msg(status::Event::End(error)) => {
-                            eprintln!("ratspace: {error}");
-                            state.status_provider = None;
-                            state.status_blocks.clear();
-                            state.status_ready_at = None;
-                            if state.bar_status_requested() {
-                                if let Err(error) = state.redraw_terminal() {
-                                    state.stop_with_error(error);
-                                }
-                                state.request_redraw();
-                            }
-                        }
-                        Event::Closed => {}
-                    })
-                    .map_err(|error| anyhow!("watch status command: {error:?}"))?;
-                Some((provider, token))
-            }
-            Ok(None) => None,
-            Err(error) => {
-                eprintln!("ratspace: {error:#}");
-                None
-            }
+        command: &[String],
+    ) -> Option<StatusSource> {
+        StatusSource::start(handle, command).unwrap_or_else(|error| {
+            eprintln!("ratspace: {error:#}");
+            None
         })
     }
 

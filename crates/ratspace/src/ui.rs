@@ -105,6 +105,7 @@ pub(crate) fn draw_space_stars(
     }
 }
 
+#[derive(PartialEq)]
 pub(crate) struct UiPalette {
     pub(crate) text: Color,
     pub(crate) muted: Color,

@@ -162,9 +162,7 @@ impl Compositor {
         state.terminal_renderer = Some(TerminalRenderer::new(
             width,
             height,
-            &config.font,
-            &config.bar,
-            &config.theme,
+            config,
             state.pane_style,
         )?);
         state.request_redraw();

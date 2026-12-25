@@ -65,7 +65,11 @@ test -e "$config" || curl -fsSL --create-dirs --remove-on-error \
 ```
 
 Set `leader` under `[bindings.multiplexer]`, for example `leader = "super"`.
-Space, move and resize each have their own `leader`. Restart Ratspace to apply changes.
+Space, move and resize each have their own `leader`.
+
+After editing the file, run `ratspace reload` in a Ratspace terminal. Your programs
+keep running. If a setting is invalid, Ratspace reports the error and keeps the
+previous settings. Changes to `[env]` apply to new panes.
 
 ### Key bindings
 

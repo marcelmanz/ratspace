@@ -50,7 +50,7 @@ pub(crate) struct BarConfig {
     pub(crate) status_colors: StatusColors,
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum StatusColors {
     #[default]
@@ -214,6 +214,13 @@ pub(crate) struct SpaceThemeConfig {
     pub(crate) star_bright: String,
     pub(crate) twinkle_strength: u8,
     pub(crate) twinkle_interval_ms: u64,
+}
+
+impl SpaceThemeConfig {
+    pub(crate) fn interval(&self) -> Option<std::time::Duration> {
+        (self.twinkle_strength > 0 && self.twinkle_interval_ms > 0)
+            .then(|| std::time::Duration::from_millis(self.twinkle_interval_ms.max(50)))
+    }
 }
 
 impl Default for SpaceThemeConfig {

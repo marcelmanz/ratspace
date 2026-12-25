@@ -56,6 +56,7 @@ mod pane_mode;
 mod panes;
 mod pointer;
 mod polling;
+mod reload;
 pub(super) mod space;
 mod space_input;
 mod terminal_pointer;
@@ -173,11 +174,7 @@ pub(crate) struct State {
     /// Schedule a frame. The flag marks a named session without a viewer.
     redraw_requester: Option<Rc<dyn Fn(bool)>>,
     /// Validated keyboard bindings for shell pane actions.
-    terminal_bindings: Vec<compositor_input::KeyBinding>,
-    multiplexer_bindings: compositor_input::ModeBindings,
-    space_bindings: compositor_input::ModeBindings,
-    resize_bindings: compositor_input::ModeBindings,
-    move_bindings: compositor_input::ModeBindings,
+    bindings: compositor_input::Bindings,
     pane_mode: Option<PaneMode>,
     pane_repeat: Option<pane_mode::PaneKeyRepeat>,
     leader_pressed_at: Option<Instant>,
@@ -186,7 +183,7 @@ pub(crate) struct State {
     tab_notice: Option<Instant>,
     notice: Option<(Instant, &'static str)>,
     bar_position: BarPosition,
-    status_provider: Option<status::Provider>,
+    status_provider: Option<bar::StatusSource>,
     status_blocks: Vec<status::Block>,
     status_ready_at: Option<Instant>,
     /// Pane styling shared by terminal rendering and geometry calculations.
@@ -291,31 +288,12 @@ impl State {
             view::Role::Viewer(viewer) => (None, Some(viewer)),
         };
         let headless = private_socket.is_some();
-        let bindings = &config.bindings;
-        let terminal_bindings = compositor_input::terminal_bindings(bindings.terminal.as_ref())
-            .context("load terminal key bindings")?;
-        let multiplexer_bindings = compositor_input::ModeBindings::resolve(&bindings.multiplexer)
-            .context("load multiplexer key bindings")?;
-        let space_bindings = compositor_input::ModeBindings::resolve(&bindings.space)
-            .context("load space key bindings")?;
-        let resize_bindings = compositor_input::ModeBindings::resolve(&bindings.resize)
-            .context("load resize key bindings")?;
-        let move_bindings = compositor_input::ModeBindings::resolve(&bindings.movement)
-            .context("load move key bindings")?;
-        anyhow::ensure!(
-            !resize_bindings
-                .keys
-                .iter()
-                .chain(&move_bindings.keys)
-                .any(|b| b.component.is_some()),
-            "component shortcuts belong in multiplexer or space bindings"
-        );
+        let bindings = compositor_input::Bindings::resolve(&config.bindings)?;
         let pane_style = PaneStyle::new(&config.compositor.style)?;
         let status_provider = if headless || viewer.is_some() {
             None
         } else {
-            Self::start_status(&event_loop.handle(), &config.bar.command)?
-                .map(|(provider, _)| provider)
+            Self::start_status(&event_loop.handle(), &config.bar.command)
         };
         let display_handle = display.handle();
         let compositor_state = CompositorState::new::<Self>(&display_handle);
@@ -447,11 +425,7 @@ impl State {
             keyboard_repeat_delay: Duration::from_millis(config.keyboard.repeat_delay.max(0) as u64),
             keyboard_repeat_rate: config.keyboard.repeat_rate.max(0),
             redraw_requester: None,
-            terminal_bindings,
-            multiplexer_bindings,
-            space_bindings,
-            resize_bindings,
-            move_bindings,
+            bindings,
             pane_mode: None,
             pane_repeat: None,
             leader_pressed_at: None,
@@ -471,9 +445,7 @@ impl State {
             multiplexer: None,
             terminal_renderer: None,
             space: space::Space::default(),
-            star_interval: (config.theme.space.twinkle_strength > 0
-                && config.theme.space.twinkle_interval_ms > 0)
-                .then(|| Duration::from_millis(config.theme.space.twinkle_interval_ms.max(50))),
+            star_interval: config.theme.space.interval(),
             shell_closed: false,
             failure: None,
         })

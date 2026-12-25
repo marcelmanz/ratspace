@@ -15,9 +15,9 @@ use smithay::{
 impl State {
     pub(super) fn drag_leader_down(&self) -> bool {
         let leader = if self.space.visible {
-            self.space_bindings.leader
+            self.bindings.space.leader
         } else {
-            self.multiplexer_bindings.leader
+            self.bindings.multiplexer.leader
         };
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         super::compositor_input::held_modifiers(&keyboard.modifier_state()).contains(leader)

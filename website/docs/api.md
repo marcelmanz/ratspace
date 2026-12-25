@@ -11,6 +11,11 @@ to try the examples.
 alias ratspace='"$RATSPACE_BIN"'
 ```
 
+## Reload settings
+
+Run `ratspace reload` in the current desktop or `ratspace -s work reload` from
+another terminal. The running desktop reads its own [config file](./#configuration).
+
 ## Find a pane
 
 ```sh

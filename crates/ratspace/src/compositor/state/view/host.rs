@@ -15,7 +15,7 @@ use smithay::{
     input::pointer::{CursorIcon, CursorImageStatus},
     output::Output,
     reexports::calloop::{
-        EventLoop, Interest, LoopHandle, Mode, PostAction, RegistrationToken,
+        EventLoop, Interest, LoopHandle, Mode, PostAction,
         generic::Generic,
         timer::{TimeoutAction, Timer},
     },
@@ -32,7 +32,6 @@ use std::{
 
 pub(in crate::compositor::state) struct Attachment {
     socket: Arc<UnixStream>,
-    status: Option<(LoopHandle<'static, State>, RegistrationToken)>,
     buttons: HashSet<u32>,
     cursor: Option<CursorIcon>,
     pub(super) surface: Option<RefCell<Surface>>,
@@ -119,13 +118,9 @@ impl State {
                 },
             )
             .map_err(|e| anyhow!("watch viewer input: {e:?}"))?;
-        let status = Self::start_status(handle, &self.bar_command)?.map(|(provider, token)| {
-            self.status_provider = Some(provider);
-            (handle.clone(), token)
-        });
+        self.status_provider = Self::start_status(handle, &self.bar_command);
         self.attachment = Some(Attachment {
             socket,
-            status,
             buttons: HashSet::new(),
             cursor: Some(CursorIcon::Default),
             surface: None,
@@ -256,9 +251,6 @@ impl State {
         }
         let attachment = self.attachment.take().unwrap();
         let _ = attachment.socket.shutdown(Shutdown::Both);
-        if let Some((handle, token)) = attachment.status {
-            handle.remove(token);
-        }
         self.status_provider = None;
         self.status_blocks.clear();
         self.status_ready_at = None;

@@ -75,8 +75,8 @@ impl State {
         if let Some(instance) = &block.instance {
             event["instance"] = serde_json::json!(instance);
         }
-        if let Some(provider) = &mut self.status_provider {
-            provider.click(&event);
+        if let Some(source) = &mut self.status_provider {
+            source.provider.click(&event);
         }
         true
     }

@@ -184,6 +184,8 @@ pub(crate) enum Command {
     },
     /// Stream workspace events.
     Events,
+    /// Reload the running desktop's configuration without restarting programs.
+    Reload,
     /// Check that Ratspace is responding.
     Ping,
 }
@@ -407,6 +409,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         Command::Api {
             command: ApiCommand::List,
         } => ("api.list".into(), None),
+        Command::Reload => ("config.reload".into(), None),
         Command::Ping => ("ping".into(), None),
         Command::Events => ("events.subscribe".into(), None),
     };
@@ -445,6 +448,10 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     }
     if !json_output {
         match method.as_str() {
+            "config.reload" => {
+                println!("Config reloaded");
+                return Ok(());
+            }
             "pane.capture" => {
                 println!("{}", result["text"].as_str().unwrap_or_default());
                 return Ok(());

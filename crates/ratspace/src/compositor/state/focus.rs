@@ -282,7 +282,7 @@ impl State {
             time,
             |state, modifiers, sym| {
                 let held = compositor_input::held_modifiers(modifiers);
-                let down = held.contains(state.multiplexer_bindings.leader);
+                let down = held.contains(state.bindings.multiplexer.leader);
                 let was_down = state.leader_pressed_at.is_some();
                 if key_state == KeyState::Released
                     && state.bar_key.is_some_and(|(key, _)| key == key_code)
@@ -294,7 +294,7 @@ impl State {
                     let key = sym
                         .raw_latin_sym_or_raw_current_sym()
                         .and_then(compositor_input::crossterm_key);
-                    if let Some(binding) = state.multiplexer_bindings.keys.iter().find(|binding| {
+                    if let Some(binding) = state.bindings.multiplexer.keys.iter().find(|binding| {
                         binding.action == MultiplexerAction::ShowBar
                             && compositor_input::key_modifier(binding.key).is_none()
                             && Some(binding.key) == key
@@ -304,7 +304,7 @@ impl State {
                         bar_key_pressed = true;
                     }
                 }
-                let show_status = state.multiplexer_bindings.keys.iter().any(|binding| {
+                let show_status = state.bindings.multiplexer.keys.iter().any(|binding| {
                     binding.action == MultiplexerAction::ShowBar
                         && compositor_input::key_modifier(binding.key)
                             .is_some_and(|modifier| held.contains(binding.modifiers | modifier))
@@ -392,7 +392,7 @@ impl State {
                     && let Some(key) = sym
                         .raw_latin_sym_or_raw_current_sym()
                         .and_then(compositor_input::crossterm_key)
-                    && state.multiplexer_bindings.keys.iter().any(|b| {
+                    && state.bindings.multiplexer.keys.iter().any(|b| {
                         b.action == MultiplexerAction::Detach && b.key == key && b.modifiers == held
                     })
                 {
@@ -422,20 +422,21 @@ impl State {
                     let binding_sym = sym.raw_latin_sym_or_raw_current_sym()?;
                     let binding_key = compositor_input::crossterm_key(binding_sym)?;
                     let bindings = state
-                        .space_bindings
+                        .bindings
+                        .space
                         .keys
                         .iter()
                         .filter(|_| state.space.visible)
-                        .chain(&state.multiplexer_bindings.keys);
+                        .chain(&state.bindings.multiplexer.keys);
                     if let Some(mode) = state.pane_mode {
                         let modal = match mode {
-                            PaneMode::Move => &state.move_bindings,
-                            PaneMode::Resize => &state.resize_bindings,
+                            PaneMode::Move => &state.bindings.movement,
+                            PaneMode::Resize => &state.bindings.resize,
                         };
                         return mode.action(binding_key, event.modifiers, bindings, modal);
                     }
                     bindings
-                        .chain(&state.terminal_bindings)
+                        .chain(&state.bindings.terminal)
                         .find(|binding| {
                             binding.action != MultiplexerAction::Detach
                                 && binding.key == binding_key

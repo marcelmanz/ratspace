@@ -166,6 +166,8 @@ fn viewer_loss_preserves_wayland_apps_and_components() {
             until(|| home.run(&["session", "inspect", "work"])["attached"] == false);
             let second = Viewer::attach(&info);
             second.send(json!("Ready"));
+            home.config("font.size = 23.0\ncompositor.style.border = 'none'\nbar.command = []");
+            home.run(&["-s", "work", "reload"]);
             assert_eq!(initial, apps());
             let panes = home.run(&["-s", "work", "pane", "list"]);
             assert_eq!(panes[1]["pid"], explorer["pid"]);
@@ -476,7 +478,58 @@ fn restored_space_keeps_the_grid_after_a_global_font_change() {
     peer.key(64, false);
     until(|| dimensions() != initial);
     let changed = dimensions();
+    let panes = || home.run(&["pane", "list"]);
+    let placed = panes();
+    home.config("theme.background = '#204060'\nbar.command = []");
+    home.run(&["reload"]);
+    assert_eq!(dimensions(), changed);
+    assert_eq!(panes()[0]["space"], placed[0]["space"]);
+    assert_eq!(panes()[1]["space"], placed[1]["space"]);
     home.run(&["session", "stop", "work"]);
     home.run(&["open", "work"]);
     assert_eq!(dimensions(), changed);
+}
+
+#[test]
+fn reload_updates_shortcuts_and_replaces_the_attached_bar_safely() {
+    let home = Home::new();
+    home.config("bar.command = []");
+    let info = home.run(&["open", "work"]);
+    let peer = Viewer::attach(&info);
+    let provider = home.0.path().join("started");
+    let config = format!(
+        r#"
+        [bindings.multiplexer]
+        leader = "super"
+        keys = [{{ key = "t", action = "NewTab" }}]
+        [bar]
+        command = ["sh", "-c", "echo $$ >> {}; exec sleep 60"]
+    "#,
+        provider.display()
+    );
+    home.config(&config);
+    home.run(&["-s", "work", "reload"]);
+    until(|| std::fs::read_to_string(&provider).is_ok_and(|s| !s.is_empty()));
+    let initial = std::fs::read_to_string(&provider).unwrap();
+    let process = Path::new("/proc").join(initial.trim());
+    home.run(&["-s", "work", "reload"]);
+    home.config("bar.command = ['/missing/ratspace-test-command']");
+    home.fails(&["-s", "work", "reload"]);
+    assert!(process.exists());
+    peer.key(133, true); // Super
+    peer.key(28, true); // t
+    peer.key(28, false);
+    peer.key(133, false);
+    until(|| {
+        home.run(&["-s", "work", "tab", "list"])
+            .as_array()
+            .unwrap()
+            .len()
+            == 2
+    });
+    assert_eq!(std::fs::read_to_string(provider).unwrap(), initial);
+    home.config("bar.command = []");
+    home.run(&["-s", "work", "reload"]);
+    until(|| !process.exists());
+    assert_eq!(home.run(&["session", "inspect", "work"])["attached"], true);
 }

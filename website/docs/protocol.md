@@ -81,6 +81,7 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | --- | --- | --- |
 | `ping` | None | API version |
 | `api.list` | None | Methods and descriptions |
+| `config.reload` | None | Reload the connected desktop's config and return `{"reloaded":true}` |
 | `workspace.snapshot` | Optional pane `id` | View, output, tabs, panes and apps |
 | `workspace.mode` | `mode`, optional `fit` | Switch to `multiplexer` or `space` |
 | `tab.list`, `pane.list`, `app.list` | None | All matching objects |

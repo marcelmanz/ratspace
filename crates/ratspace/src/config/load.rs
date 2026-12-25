@@ -36,11 +36,42 @@ impl Config {
             let overrides =
                 toml::from_str(&contents).with_context(|| format!("parse {}", path.display()))?;
             apply_overrides(&mut settings, overrides);
-            return settings
+            let config: Self = settings
                 .try_into()
-                .with_context(|| format!("parse {}", path.display()));
+                .with_context(|| format!("parse {}", path.display()))?;
+            config
+                .validate()
+                .with_context(|| format!("invalid config {}", path.display()))?;
+            return Ok(config);
         }
+        Self::builtin()
+    }
+
+    pub(crate) fn builtin() -> Result<Self> {
         toml::from_str(DEFAULT_CONFIG).context("parse built-in config")
+    }
+
+    fn validate(&self) -> Result<()> {
+        // Keep font sizes representable in session checkpoints.
+        for (key, size) in [
+            ("font.size", self.font.size),
+            (
+                "bar.font_size",
+                self.bar.font_size.unwrap_or(self.font.size),
+            ),
+        ] {
+            anyhow::ensure!(
+                (1.0..=256.0).contains(&size),
+                "{key} must be between 1 and 256"
+            );
+        }
+        for (name, value) in &self.env {
+            anyhow::ensure!(
+                !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0'),
+                "invalid environment entry {name:?}"
+            );
+        }
+        Ok(())
     }
 }
 

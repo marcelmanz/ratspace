@@ -3,9 +3,46 @@ use crossterm::event::{KeyCode, KeyModifiers, ModifierKeyCode};
 use smithay::input::keyboard::{Keysym, ModifiersState, keysyms};
 
 use crate::{
-    config::{LeaderBindings, MultiplexerBinding},
+    config::{BindingsConfig, LeaderBindings, MultiplexerBinding},
     multiplexer::MultiplexerAction,
 };
+
+/// Resolve every mode together so an invalid shortcut cannot partially replace the live set.
+pub(super) struct Bindings {
+    pub(super) terminal: Vec<KeyBinding>,
+    pub(super) multiplexer: ModeBindings,
+    pub(super) space: ModeBindings,
+    pub(super) resize: ModeBindings,
+    pub(super) movement: ModeBindings,
+}
+
+impl Bindings {
+    pub(super) fn resolve(bindings: &BindingsConfig) -> Result<Self> {
+        let terminal =
+            terminal_bindings(bindings.terminal.as_ref()).context("load terminal key bindings")?;
+        let multiplexer = ModeBindings::resolve(&bindings.multiplexer)
+            .context("load multiplexer key bindings")?;
+        let space = ModeBindings::resolve(&bindings.space).context("load space key bindings")?;
+        let resize = ModeBindings::resolve(&bindings.resize).context("load resize key bindings")?;
+        let movement =
+            ModeBindings::resolve(&bindings.movement).context("load move key bindings")?;
+        anyhow::ensure!(
+            !resize
+                .keys
+                .iter()
+                .chain(&movement.keys)
+                .any(|b| b.component.is_some()),
+            "component shortcuts belong in multiplexer or space bindings"
+        );
+        Ok(Self {
+            terminal,
+            multiplexer,
+            space,
+            resize,
+            movement,
+        })
+    }
+}
 
 /// A validated multiplexer key binding ready for input matching.
 pub(super) struct KeyBinding {
