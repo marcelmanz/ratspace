@@ -15,7 +15,7 @@ use smithay::utils::Rectangle;
 use crate::{
     config::{Config, StatusColors, UiThemeConfig},
     multiplexer::{Multiplexer, MultiplexerAction, Pane, PaneId},
-    terminal::{buffer::Buffer, status::State as ProgramState},
+    terminal::{buffer, status::State as ProgramState},
 };
 
 use super::{palette::Palette, pane_style::PaneStyle, state::space::Space};
@@ -39,8 +39,12 @@ struct TabLabel {
 
 fn draw_pane(pane: &Pane, area: Rect, cells: &mut RatatuiBuffer) {
     if let Some(terminal) = pane.terminal() {
-        let rows: Vec<_> = (0..area.height).collect();
-        Buffer::new(terminal, area).render_rows(&rows, cells);
+        buffer::render_clipped(
+            terminal,
+            (area.x.into(), area.y.into()),
+            (area.width, area.height),
+            cells,
+        );
     } else {
         draw_component(
             pane,
@@ -495,7 +499,7 @@ impl TerminalRenderer {
                 continue;
             };
             let screen = terminal.screen();
-            Buffer::render_clipped(
+            buffer::render_clipped(
                 terminal,
                 (x + i32::from(inset_x), y + i32::from(inset_y)),
                 (content_width, content_height),
@@ -684,6 +688,13 @@ impl TerminalRenderer {
             for &(id, pane, frame) in panes {
                 if floating_panes.contains(&id) != floating || hidden_panes.contains(&id) {
                     continue;
+                }
+                // Tiled panes already have a clear buffer. Only floating panes
+                // can inherit text and styles from a pane underneath.
+                if floating {
+                    for pos in frame.intersection(area).positions() {
+                        self.cells[pos].reset();
+                    }
                 }
                 self.draw_grid_pane(id, pane, frame, cursor_pane)?;
                 self.draw_grid_frame(pane, frame, id == active_pane, Some(id) == grabbed_pane);
