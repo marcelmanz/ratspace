@@ -36,23 +36,41 @@ impl Multiplexer {
         grid: (u16, u16),
         output: (i32, i32),
     ) -> bool {
-        let pane = self.active_pane_id();
+        self.move_to_tab(self.active_pane_id(), number, grid, output)
+    }
+
+    /// Keep focus on the original pane when a background program opens a window.
+    pub(crate) fn move_to_tab(
+        &mut self,
+        pane: PaneId,
+        number: usize,
+        grid: (u16, u16),
+        output: (i32, i32),
+    ) -> bool {
+        let Some(source) = self.tab_for_pane(pane) else {
+            return false;
+        };
+        let focused = self.active_pane_id();
         if let Some(index) = self.numbered_tab(number) {
-            if index == self.active_tab {
+            if index == source {
                 return false;
             }
             let (target, axis) = self.tab_split(index, grid, output);
-            return self.move_beside(pane, target, axis);
+            if !self.move_beside(pane, target, axis) {
+                return false;
+            }
+        } else {
+            // The pane may have founded another tab that still exists. Reserve
+            // a fresh API ID for this tab, independently of its first member.
+            let mut tab = Tab::new(pane, number);
+            tab.id = self.next_id;
+            self.next_id.0 += 1;
+            self.insert_tab(tab, number);
+            self.finish_transfer(pane, source + usize::from(self.active_tab <= source));
         }
-
-        // The pane may have founded another tab that still exists. Reserve
-        // a fresh API ID for this tab, independently of its first member.
-        let mut tab = Tab::new(pane, number);
-        tab.id = self.next_id;
-        self.next_id.0 += 1;
-        let source = self.active_tab;
-        self.insert_tab(tab, number);
-        self.finish_transfer(pane, source + usize::from(self.active_tab <= source));
+        if focused != pane {
+            self.select_pane_anywhere(focused);
+        }
         true
     }
 

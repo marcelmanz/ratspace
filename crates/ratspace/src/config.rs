@@ -26,6 +26,9 @@ pub(crate) struct Config {
     /// Environment variables passed to shell processes.
     #[serde(default)]
     pub(crate) env: HashMap<String, String>,
+    /// Exact Wayland app IDs mapped to numbered tabs.
+    #[serde(default)]
+    pub(crate) window_groups: HashMap<String, std::num::NonZeroUsize>,
     /// Settings for the Wayland compositor and its output.
     #[serde(default)]
     pub(crate) compositor: CompositorConfig,

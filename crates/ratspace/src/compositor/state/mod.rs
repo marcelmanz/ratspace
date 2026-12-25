@@ -84,6 +84,7 @@ const SPLASH_FADE_DURATION: Duration = Duration::from_millis(300);
 /// Holds Wayland protocol state and the terminal panes shown on the output.
 pub(crate) struct State {
     pub(super) host: PaneHost,
+    window_groups: std::collections::HashMap<String, std::num::NonZeroUsize>,
     viewer: Option<view::Viewer>,
     attachment: Option<view::Attachment>,
     pixman: Option<std::cell::RefCell<smithay::backend::renderer::pixman::PixmanRenderer>>,
@@ -372,6 +373,7 @@ impl State {
             .context("register Wayland display")?;
 
         Ok(Self {
+            window_groups: config.window_groups.clone(),
             host: PaneHost {
                 headless,
                 signal: event_loop.get_signal(),

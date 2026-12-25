@@ -18,6 +18,10 @@ TERM = "xterm-256color"
 XDG_SESSION_TYPE = "wayland"
 ELECTRON_OZONE_PLATFORM_HINT = "wayland"
 
+# [window_groups]
+# firefox = 2
+# discord = 3
+
 [bar]
 command = ["i3status"]
 position = "top" # top or bottom

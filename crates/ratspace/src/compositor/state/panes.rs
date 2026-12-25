@@ -412,7 +412,7 @@ impl State {
         if content_area.width == 0 || content_area.height == 0 {
             return Ok(());
         }
-        let pane = Pane::spawn(
+        let mut pane = Pane::spawn(
             content_area.width,
             content_area.height,
             &self.host,
@@ -422,6 +422,7 @@ impl State {
                 .next_pane_id(),
             spec,
         )?;
+        pane.explicit_tab = number.is_some() && spec.is_some();
         let idle = self.idle();
         let existing = number
             .and_then(|n| self.multiplexer.as_ref()?.numbered_tab(n))

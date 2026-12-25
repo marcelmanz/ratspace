@@ -2,7 +2,12 @@
 use super::State;
 use crate::multiplexer::{Pane, PaneId, SplitAxis};
 use smithay::{
-    desktop::Window, reexports::wayland_server::Resource, wayland::shell::xdg::ToplevelSurface,
+    desktop::Window,
+    reexports::wayland_server::Resource,
+    wayland::{
+        compositor::with_states,
+        shell::xdg::{ToplevelSurface, XdgToplevelSurfaceData},
+    },
 };
 
 impl State {
@@ -26,6 +31,26 @@ impl State {
             pid = parent;
         }
         None
+    }
+
+    /// Only a new app with a known launching process can move a pane. A fallback
+    /// association with the focused terminal is insufficient for a placement rule.
+    fn window_group(&self, surface: &ToplevelSurface, owner: PaneId) -> Option<usize> {
+        if self.window_groups.is_empty()
+            || surface.parent().is_some()
+            || self.multiplexer.as_ref()?.pane(owner)?.explicit_tab
+            || self.window_panes.iter().any(|(_, id)| *id == owner)
+        {
+            return None;
+        }
+        with_states(surface.wl_surface(), |states| {
+            let data = states
+                .data_map
+                .get::<XdgToplevelSurfaceData>()?
+                .lock()
+                .ok()?;
+            Some(self.window_groups.get(data.app_id.as_ref()?)?.get())
+        })
     }
 
     fn create_dialog_pane(&mut self, parent: PaneId) -> Option<PaneId> {
@@ -59,7 +84,13 @@ impl State {
         let parent = surface
             .parent()
             .and_then(|parent| self.window_pane_id(&parent));
-        if parent.is_some()
+        let owner = if parent.is_none() {
+            pid.and_then(|pid| self.pane_for_process(pid))
+        } else {
+            None
+        };
+        let group = owner.and_then(|id| Some((id, self.window_group(&surface, id)?)));
+        if (parent.is_some() || group.is_some())
             && self.space.transition.is_some()
             && let Err(error) = self.finish_space_animations()
         {
@@ -67,17 +98,26 @@ impl State {
             return;
         }
         let dialog = parent.and_then(|parent| self.create_dialog_pane(parent));
-        let pane_id = dialog
-            .or_else(|| pid.and_then(|pid| self.pane_for_process(pid)))
-            .or_else(|| {
-                let mux = self.multiplexer.as_ref()?;
-                let pane = mux.active_pane()?;
-                if pane.is_dialog() {
-                    pane.source()
-                } else {
-                    Some(mux.active_pane_id())
-                }
-            });
+        let grouped = group.is_some_and(|(id, number)| {
+            let grid = if self.space.visible {
+                self.space.layout_size
+            } else {
+                self.terminal_size()
+            };
+            self.multiplexer
+                .as_mut()
+                .is_some_and(|mux| mux.move_to_tab(id, number, grid, self.output_size))
+        });
+        let layout_changed = dialog.is_some() || grouped;
+        let pane_id = dialog.or(owner).or(parent).or_else(|| {
+            let mux = self.multiplexer.as_ref()?;
+            let pane = mux.active_pane()?;
+            if pane.is_dialog() {
+                pane.source()
+            } else {
+                Some(mux.active_pane_id())
+            }
+        });
         let focused = pane_id.is_some_and(|id| {
             self.multiplexer
                 .as_ref()
@@ -100,10 +140,10 @@ impl State {
             self.terminal_visible_panes.remove(&pane_id);
             self.window_panes.push((wl_surface.clone(), pane_id));
             if self.space.visible {
-                if dialog.is_none() {
+                if !layout_changed {
                     self.space_register_app(wl_surface.clone(), pane_id);
                 } else if !focused {
-                    self.sync_space_layout();
+                    self.relocate_space_pane(pane_id);
                 }
             }
         }
@@ -112,7 +152,7 @@ impl State {
                 let target = super::space::Target::App(wl_surface);
                 self.space.selected = Some(target.clone());
                 self.space_focus(Some(target));
-                if let Some(id) = dialog {
+                if layout_changed && let Some(id) = pane_id {
                     self.relocate_space_pane(id);
                 }
             } else {
@@ -120,7 +160,7 @@ impl State {
             }
         }
         self.desktop.refresh();
-        let result = if dialog.is_some() {
+        let result = if layout_changed {
             self.resize_terminal()
         } else if self.space.visible {
             self.update_space_placements(true)

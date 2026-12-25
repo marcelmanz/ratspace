@@ -39,6 +39,7 @@ pub(super) fn exercise(socket: UnixStream, inspect: impl FnOnce()) {
     let xdg = wm.get_xdg_surface(&surface, &handle, ());
     let window = xdg.get_toplevel(&handle, ());
     window.set_title("Virtual window".into());
+    window.set_app_id("org.ratspace.Test".into());
     surface.commit();
     let mut client = Client::default();
     queue.roundtrip(&mut client).unwrap();

@@ -218,6 +218,63 @@ fn popup_receives_frames_without_an_attached_viewer() {
 }
 
 #[test]
+fn app_rules_respect_explicit_tabs_and_background_focus() {
+    // Re-enter as a real Wayland client launched in a Ratspace PTY.
+    if let Some(trigger) = std::env::var_os("RATSPACE_TEST_WINDOW") {
+        until(|| Path::new(&trigger).exists());
+        let socket = UnixStream::connect(std::env::var_os("WAYLAND_DISPLAY").unwrap()).unwrap();
+        client::exercise(socket, || {});
+        return;
+    }
+    let host = Workspace::start();
+    let config = host.home.path().join("ratspace");
+    fs::create_dir_all(&config).unwrap();
+    fs::write(
+        config.join("ratspace.toml"),
+        r#"[window_groups]
+"org.ratspace.Test" = 4
+"#,
+    )
+    .unwrap();
+    host.cli(&["reload"]);
+    let exe = std::env::current_exe().unwrap();
+    for (explicit, expected) in [(false, "4"), (true, "6")] {
+        let trigger = host.home.path().join(expected);
+        let gate = format!("RATSPACE_TEST_WINDOW={}", trigger.display());
+        let mut args = vec!["run"];
+        if explicit {
+            args.extend(["--tab", expected]);
+        }
+        args.extend([
+            "--",
+            "env",
+            &gate,
+            exe.to_str().unwrap(),
+            "--exact",
+            "app_rules_respect_explicit_tabs_and_background_focus",
+        ]);
+        let pane = host.cli(&args)["id"].as_str().unwrap().to_owned();
+        if !explicit {
+            host.cli(&["pane", "focus", "pane-1"]);
+        }
+        fs::write(trigger, "").unwrap();
+        until(|| host.cli(&["app", "list"])[0]["pane"] == pane);
+        let tabs = host.cli(&["tab", "list"]);
+        let tab = tabs
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["number"] == expected)
+            .unwrap();
+        assert_eq!(tab["panes"], json!([pane]));
+        assert_eq!(tab["focused"], explicit);
+        assert_eq!(host.cli(&["app", "list"])[0]["focused"], explicit);
+        host.cli(&["close", &pane]);
+        until(|| host.cli(&["app", "list"]) == json!([]));
+    }
+}
+
+#[test]
 fn virtual_output_drives_a_native_wayland_window() {
     let mut host = Workspace::start();
     client::exercise(

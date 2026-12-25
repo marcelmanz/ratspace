@@ -26,6 +26,8 @@ pub(crate) struct Resume {
 pub(crate) struct Pane {
     /// Text scale relative to the workspace grid, independent of the Space camera.
     pub font_scale: f32,
+    /// An explicit CLI destination takes precedence over app placement rules.
+    pub explicit_tab: bool,
     pub label: Option<String>,
     pub command: Option<String>,
     pub resume: Option<Resume>,
@@ -58,6 +60,7 @@ impl Pane {
     pub(crate) fn dialog(parent: PaneId) -> Self {
         Self {
             font_scale: 1.0,
+            explicit_tab: false,
             title: "Dialog".into(),
             label: None,
             sources: vec![parent],
@@ -86,6 +89,7 @@ impl Pane {
     ) -> Result<Self> {
         Ok(Self {
             font_scale: 1.0,
+            explicit_tab: false,
             title: match spec {
                 Some(spec) => spec.label.clone().unwrap_or_else(|| {
                     title::shell(spec.argv.first().map(String::as_str), &spec.cwd)
@@ -121,6 +125,7 @@ impl Pane {
         let component = Component::spawn(launch, cwd, host, id, source)?;
         Ok(Self {
             font_scale: 1.0,
+            explicit_tab: false,
             title: title::component(launch.name),
             label: None,
             command: None,

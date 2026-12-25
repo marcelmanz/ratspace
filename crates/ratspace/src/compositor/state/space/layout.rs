@@ -142,10 +142,15 @@ impl State {
 
     /// Rejoin the destination group even if the pane had a pinned position.
     pub(in crate::compositor::state) fn relocate_space_pane(&mut self, pane: PaneId) {
-        self.space.drag = None;
-        self.space.handle = None;
-        self.space.wire = None;
-        self.space.before_fullscreen = None;
+        let Some(mux) = &self.multiplexer else { return };
+        let focused = mux.active_pane_id() == pane;
+        let group = mux.tab_for_pane(pane);
+        if focused {
+            self.space.drag = None;
+            self.space.handle = None;
+            self.space.wire = None;
+            self.space.before_fullscreen = None;
+        }
         let target = Target::Terminal(pane);
         self.space.items.retain(|item| item.target != target);
         self.sync_space_layout();
@@ -168,7 +173,7 @@ impl State {
                 let Target::Terminal(id) = other.target else {
                     return None;
                 };
-                (other.moved && mux.pane_is_visible(id))
+                (other.moved && mux.tab_for_pane(id) == group)
                     .then(|| (other.x + f64::from(other.width) + 6., other.y))
             })
             .max_by(|a, b| a.0.total_cmp(&b.0))
@@ -193,8 +198,10 @@ impl State {
         if (x, y) != (item.x, item.y) {
             self.move_space_item(&target, (x - item.x, y - item.y));
         }
-        self.raise_space_pane(&target);
-        self.follow_space_pane();
+        if focused {
+            self.raise_space_pane(&target);
+            self.follow_space_pane();
+        }
     }
 
     /// Keep a keyboard-created pane inside the current viewport. Prefer free
