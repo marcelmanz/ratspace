@@ -21,6 +21,7 @@ impl Config {
         )
     }
 
+    #[optimize(size)]
     fn load_from(dirs: impl IntoIterator<Item = PathBuf>) -> Result<Self> {
         for dir in dirs.into_iter().filter(|dir| dir.is_absolute()) {
             let path = dir.join(CONFIG_FILE);
@@ -51,6 +52,7 @@ impl Config {
         toml::from_str(DEFAULT_CONFIG).context("parse built-in config")
     }
 
+    #[optimize(size)]
     fn validate(&self) -> Result<()> {
         // Keep font sizes representable in session checkpoints.
         for (key, size) in [
