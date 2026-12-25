@@ -155,11 +155,12 @@ impl State {
             if source.is_none() && scope != ratspace_component::workspace::Scope::Workspace {
                 return Err(RpcError::invalid("source closed, use workspace scope"));
             }
-            let cwd = source
-                .and_then(|id| mux.pane(id))
-                .and_then(Pane::working_directory)
-                .or_else(|| pane.working_directory())
-                .context("cannot determine component directory")?;
+            let cwd = launch.directory(
+                source
+                    .and_then(|id| mux.pane(id))
+                    .and_then(Pane::working_directory)
+                    .or_else(|| pane.working_directory()),
+            )?;
             let mut next = Pane::component(launch, &cwd, &self.host, id, source)?;
             next.sources.clone_from(&pane.sources);
             next.font_scale = pane.font_scale;

@@ -1,7 +1,8 @@
 # Components
 
 Components are interactive panes. For example, you can connect Explorer to
-Preview to read files as you browse a project.
+Preview to read files as you browse a project. All built-in components ship in
+the `ratspace` binary. You can launch them from any directory.
 
 <div class="component-grid">
 <section>

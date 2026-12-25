@@ -353,10 +353,8 @@ impl State {
         }
         let id = multiplexer.next_pane_id();
         let pane = if let Some(launch) = component {
-            let cwd = multiplexer
-                .active_pane()
-                .and_then(Pane::working_directory)
-                .context("cannot determine source pane directory")?;
+            let cwd =
+                launch.directory(multiplexer.active_pane().and_then(Pane::working_directory))?;
             Pane::component(launch, &cwd, &self.host, id, Some(active_id))?
         } else {
             Pane::new(

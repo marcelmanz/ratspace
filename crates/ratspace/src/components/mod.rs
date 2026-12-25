@@ -22,6 +22,25 @@ pub(crate) struct Launch<'a> {
     pub file: Option<&'a str>,
 }
 
+impl Launch<'_> {
+    /// A pane can outlive its directory or lose access to /proc/<pid>/cwd.
+    /// Only bundled components may fall back to another working directory.
+    pub(crate) fn directory(
+        &self,
+        cwd: Option<std::path::PathBuf>,
+    ) -> anyhow::Result<std::path::PathBuf> {
+        if let Some(cwd) = cwd {
+            return Ok(cwd);
+        }
+        if Builtin::recognizes(self.name)
+            && let Some(home) = dirs::home_dir().filter(|path| path.is_dir())
+        {
+            return Ok(home);
+        }
+        anyhow::bail!("cannot determine source pane directory")
+    }
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 pub(crate) enum Builtin {
     /// Browse files and Git changes

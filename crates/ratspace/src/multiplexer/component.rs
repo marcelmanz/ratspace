@@ -49,13 +49,18 @@ impl Component {
             file,
             confirm,
         } = launch;
-        let mut command = if confirm {
-            let mut cmd = Command::new(std::env::current_exe()?);
-            cmd.args(["resume-component", name]);
-            cmd
-        } else if crate::components::Builtin::recognizes(name) {
-            let mut cmd = Command::new(std::env::current_exe()?);
-            cmd.args(["builtin", name]);
+        let mut command = if confirm || crate::components::Builtin::recognizes(name) {
+            // Use the host's running image. Its installation path can be
+            // replaced or removed while a named desktop stays alive.
+            let mut cmd = Command::new("/proc/self/exe");
+            cmd.args([
+                if confirm {
+                    "resume-component"
+                } else {
+                    "builtin"
+                },
+                name,
+            ]);
             cmd
         } else {
             Command::new(name)

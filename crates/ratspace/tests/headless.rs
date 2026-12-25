@@ -20,14 +20,19 @@ const BIN: &str = env!("CARGO_BIN_EXE_ratspace");
 struct Workspace {
     child: Child,
     ready: Value,
-    _home: tempfile::TempDir,
+    home: tempfile::TempDir,
 }
 
 impl Workspace {
     fn start() -> Self {
+        Self::start_binary(Path::new(BIN))
+    }
+
+    fn start_binary(binary: &Path) -> Self {
         let home = tempfile::tempdir().unwrap();
         let info = home.path().join("ready.json");
-        let child = Command::new(BIN)
+        let child = Command::new(binary)
+            .current_dir(home.path())
             .args(["--headless", "--json", "--size", "1280x720"])
             .env("HOME", home.path())
             .env("XDG_CONFIG_HOME", home.path())
@@ -44,7 +49,7 @@ impl Workspace {
         let mut host = Self {
             child,
             ready: Value::Null,
-            _home: home,
+            home,
         };
         until(|| {
             assert!(
@@ -200,5 +205,36 @@ fn virtual_output_drives_a_native_wayland_window() {
         },
     );
     until(|| host.cli(&["app", "list"]) == json!([]));
+    host.shutdown();
+}
+
+#[test]
+fn bundled_components_survive_replacing_the_executable_and_removing_the_pane_directory() {
+    // Use a private hard link to simulate a package upgrade without copying the debug binary.
+    let install = tempfile::tempdir_in(Path::new(BIN).parent().unwrap()).unwrap();
+    let bin = install.path().join("ratspace");
+    fs::hard_link(BIN, &bin).unwrap();
+    let mut host = Workspace::start_binary(&bin);
+    fs::remove_file(bin).unwrap();
+    let picker = host.cli(&["component", "pick", "--pane", "pane-1"]);
+    assert_eq!(picker["ready"], true);
+    let id = picker["id"].as_str().unwrap();
+    let explorer = host.cli(&["component", "run", "explorer", "--pane", id]);
+    assert_eq!(explorer["ready"], true);
+    assert_eq!(explorer["id"], id);
+
+    let project = host.home.path().join("project");
+    fs::create_dir(&project).unwrap();
+    host.cli(&[
+        "send",
+        "-b",
+        "pane-1",
+        "--submit",
+        "cd project && touch ../entered",
+    ]);
+    until(|| host.home.path().join("entered").exists());
+    fs::remove_dir(project).unwrap();
+    let activity = host.cli(&["component", "run", "activity", "--pane", "pane-1"]);
+    assert_eq!(activity["ready"], true);
     host.shutdown();
 }
