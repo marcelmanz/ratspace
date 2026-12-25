@@ -51,6 +51,13 @@ If you changed it, use your own leader for these shortcuts.
 
 </div>
 
+### Graphical apps
+
+Menus and extension panels stay inside the app. A file chooser that the app
+opens as a child window gets its own pane. In Space, a line connects the two.
+
+If Discord asks for an X server, try `discord --ozone-platform=wayland` in a new terminal.
+
 ## Configuration
 
 Ratspace reads `~/.config/ratspace/ratspace.toml`. If it's missing, Ratspace checks
@@ -112,6 +119,8 @@ Hold <kbd>Super</kbd> and press a key.
 | <kbd>D</kbd> | Detach from a named session |
 
 When moving or resizing, use the arrow keys and press <kbd>Enter</kbd> to finish.
+
+You can also [group windows by tab](api.md#group-windows-by-tab) from scripts or set rules for new apps.
 
 ### Status bar
 

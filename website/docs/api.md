@@ -37,6 +37,40 @@ Ratspace exits. You can also focus a tab by its number.
 | Inspect the current pane | `ratspace pane inspect` |
 | Get the entire workspace | `ratspace workspace snapshot --json` |
 
+## Group windows by tab
+
+Press <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>3</kbd> to move the focused pane
+to tab 3 and follow it. Ratspace creates the tab if needed. An app moves
+with its shell.
+
+To start a server and a shell side by side, run both in the same tab.
+
+```sh
+ratspace run --tab 3 --label server -- python3 -m http.server
+ratspace run --tab 3 -- sh
+```
+
+Move a running command by label, a pane by ID or a window by ID.
+
+```sh
+ratspace move server --tab 2
+ratspace move pane-1 --tab 2
+ratspace move app-1 --tab 2
+```
+
+To group apps automatically, find their exact `app_id` with
+`ratspace app list --json`. Add rules to [ratspace.toml](./#configuration)
+and run `ratspace reload`.
+
+```toml
+[window_groups]
+firefox = 2
+discord = 3
+```
+
+Rules apply when the first window opens from a Ratspace shell.
+They leave existing windows in place. An explicit `run --tab` takes priority.
+
 ## Drive a terminal
 
 Start a command in a new tab, answer its prompt and read the result.

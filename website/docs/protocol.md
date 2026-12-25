@@ -87,6 +87,7 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | `tab.list`, `pane.list`, `app.list` | None | All matching objects |
 | `tab.get`, `pane.get`, `app.get` | Optional `id` | Selected object by default |
 | `tab.focus`, `pane.focus`, `app.focus` | `id` | Focus the target |
+| `pane.move`, `app.move` | `id`, positive integer `tab` | Move and focus the owning pane. Returns its `id` and tab number |
 | `pane.cwd` | `id` | Foreground job or shell directory, or `null` |
 | `timeline.list` | Optional pane `id` | Recent events, newest first |
 | `events.subscribe` | None | Snapshot and live updates |
@@ -102,7 +103,8 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 - **Tabs** include `layout` and pane IDs. A tab number can be reused after closing it.
 - **Panes** report `active` for the selected pane and `focused` for terminal
-  keyboard input. `geometry` uses multiplexer cells.
+  keyboard input. `geometry` uses multiplexer cells. For a transient window,
+  `dialog` is true and `source_pane` identifies the parent pane.
 - **Apps** include the owning pane and client PID when available.
   `frontmost` identifies the top app. `hidden_by_terminal` means the shell covers it.
 - In Space, `space` includes position and size in world cells, stacking order
@@ -112,14 +114,16 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
-| `pane.run` | `argv`, absolute `cwd`, optional `label` and `resume` | New pane ID and label |
+| `pane.run` | `argv`, absolute `cwd`, optional `label`, `resume` and `tab` | New pane ID and label |
 | `pane.dismiss` | Pane `id` | Clear the stored command when declining a restart |
 | `pane.send` | `id`, either `key` or `text` with optional `submit` | Queue input |
 | `pane.capture` | `id` | Screen text and cursor when available |
 | `pane.wait` | `id` | Poll `done` and read `exit_code` on completion |
 | `pane.close` | `id` | Request closure |
 
-`pane.run` passes arguments directly to the executable. Labels must be unique
+`pane.run` passes arguments directly to the executable. Set `tab` to a positive
+integer to [group panes](api.md#group-windows-by-tab) in an existing or new tab.
+Omit it to create a new tab. Labels must be unique
 among running commands, at most 96 bytes and can't start with `pane-`.
 Ratspace keeps up to 64 KiB of text for each of the last 32 completed commands in memory.
 Set `resume` to `true` in a named session to save the arguments in plain text and
