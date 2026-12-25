@@ -16,6 +16,7 @@ pub(crate) const LOGO: [&str; 6] = [
 ];
 
 /// Draw stars in world coordinates, including their individual lifetimes.
+#[optimize(speed)]
 pub(crate) fn draw_space_stars(
     cells: &mut Buffer,
     world_x: i32,
@@ -95,12 +96,9 @@ pub(crate) fn draw_space_stars(
                 blend(theme.space_background[1], g),
                 blend(theme.space_background[2], b),
             );
-            cells.set_string(
-                (x - left) as u16,
-                (y - top) as u16,
-                symbol,
-                Style::default().fg(color),
-            );
+            let col = cells.area.x + (x - left) as u16;
+            let row = cells.area.y + (y - top) as u16;
+            cells[(col, row)].set_symbol(symbol).set_fg(color);
         }
     }
 }
