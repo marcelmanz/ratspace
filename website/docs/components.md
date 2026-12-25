@@ -137,7 +137,7 @@ Press <kbd>r</kbd> to refresh the list.
 
 Switch [local sessions](sessions.md#switch-sessions) in the same window or console.
 Click a detached session to resume it or a saved one to restore its layout.
-Press <kbd>n</kbd> to create a session.
+Press <kbd>n</kbd> to create a session or <kbd>d</kbd> to [delete one](sessions.md#delete-a-session).
 You can also open the switcher with `ratspace component run sessions`.
 
 ## Create a component

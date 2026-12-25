@@ -1,4 +1,4 @@
-use super::{Mode, Picker};
+use super::{Deletion, Entry, Mode, Picker};
 use crate::ui;
 use ratatui::{
     buffer::Buffer,
@@ -11,10 +11,15 @@ use ratatui::{
 impl Picker {
     pub fn draw(&mut self, buf: &mut Buffer) {
         let area = buf.area;
+        self.confirmation_visible = false;
         if area.is_empty() {
             return;
         }
         self.ui.sky(buf, self.tick);
+        if let Some(delete) = &self.deleting {
+            self.confirmation_visible = self.draw_confirmation(buf, delete);
+            return;
+        }
         let width = area.width.saturating_sub(2).clamp(1, 60);
         let left = (area.width - width) / 2;
         let logo = width >= ui::logo_width() && area.height >= 17;
@@ -92,36 +97,118 @@ impl Picker {
         }
         if footer > 0 {
             let action = match self.sessions.get(self.selected) {
-                Some(s) if self.current.as_ref() == Some(&s.name) => "Back",
-                Some(s) if s.attached => "Details",
-                Some(s) if s.size.is_none() => "Restore",
+                Some(s) if self.current.as_ref() == Some(s.name()) => "Back",
+                Some(s) if s.attached() => "Details",
+                Some(Entry::Saved(_)) => "Restore",
                 Some(_) if self.mode == Mode::Switch => "Switch",
                 Some(_) => "Resume",
                 None => "Create",
             };
-            let mut hints = Vec::new();
-            if self.count() > 1 && width >= 40 {
-                hints.extend(["↑↓".fg(self.accent), " Select    ".fg(self.ui.muted)]);
-            }
+            let mut hints = Line::default();
+            let mut add = |key: &'static str, action: &'static str| {
+                let used = hints.width();
+                let gap = if used == 0 {
+                    ""
+                } else if width < 27 {
+                    "  "
+                } else {
+                    "   "
+                };
+                if used + gap.len() + key.chars().count() + 1 + action.len() <= width as usize {
+                    hints.push_span(gap);
+                    hints.push_span(key.fg(self.accent));
+                    hints.push_span(format!(" {action}").fg(self.ui.muted));
+                }
+            };
             if self.count() > 0 {
-                hints.extend([
-                    "Enter".fg(self.accent),
-                    format!(" {action}").fg(self.ui.muted),
-                ]);
+                add(if width < 27 { "↵" } else { "Enter" }, action);
             }
-            if self.mode == Mode::Switch && !self.editing && width >= 49 {
-                hints.extend(["    n".fg(self.accent), " New".fg(self.ui.muted)]);
+            if self.selected < self.sessions.len() {
+                add("d", "Delete");
             }
-            if width >= 27 {
-                hints.extend(["    Esc".fg(self.accent), " Cancel".fg(self.ui.muted)]);
+            if self.mode == Mode::Switch && !self.editing {
+                add("n", "New");
             }
+            if self.count() > 1 {
+                add("↑↓", "Select");
+            }
+            add("Esc", "Cancel");
             let line = match &self.error {
                 Some(error) => Line::from(error.as_str()).fg(self.accent),
-                None => Line::from(hints),
+                None => hints,
             };
             line.centered()
                 .render(Rect::new(left, panel.bottom() - 1, width, 1), buf);
         }
+    }
+
+    fn draw_confirmation(&self, buf: &mut Buffer, delete: &Deletion) -> bool {
+        let width = buf.area.width.min(60);
+        let (name, detail, compact) = match delete {
+            Deletion::Saved(name, _) => (
+                name,
+                "Only the saved layout will be removed.",
+                "Saved layout",
+            ),
+            Deletion::Live(info) if self.current.as_ref() == Some(&info.name) => {
+                (&info.name, "Closes this desktop", "Closes apps")
+            }
+            Deletion::Live(info) if info.attached => (
+                &info.name,
+                "The viewer and all programs will close.",
+                "Closes apps",
+            ),
+            Deletion::Live(info) => (&info.name, "All programs will stop.", "Stops apps"),
+        };
+        let warning = if detail.len() <= usize::from(width) {
+            detail
+        } else {
+            compact
+        };
+        let height = buf.area.height.min(4);
+        let panel = Rect::new(
+            (buf.area.width - width) / 2,
+            (buf.area.height - height) / 2,
+            width,
+            height,
+        );
+        Clear.render(panel, buf);
+        buf.set_style(
+            panel,
+            Style::default().bg(self.ui.background()).fg(self.ui.text),
+        );
+        let row = |y| Rect::new(panel.x, y, width, 1);
+        // Never allow confirmation if a clipped name could identify the wrong desktop.
+        if height < 3 || usize::from(width) < name.as_str().len().max(warning.len()).max(11) {
+            Line::from("Resize to delete")
+                .centered()
+                .render(row(panel.y), buf);
+            return false;
+        }
+        let title = format!("Delete '{name}'?");
+        let label = if title.len() <= usize::from(width) {
+            &title
+        } else {
+            name.as_str()
+        };
+        Line::from(label)
+            .fg(self.accent)
+            .bold()
+            .centered()
+            .render(row(panel.y), buf);
+        Line::from(warning).centered().render(row(panel.y + 1), buf);
+        let actions = if width >= 19 {
+            Line::from(vec![
+                "y".fg(self.accent),
+                " Delete   ".into(),
+                "n".fg(self.accent),
+                " Cancel".into(),
+            ])
+        } else {
+            Line::from("Delete? y/N").fg(self.accent)
+        };
+        actions.centered().render(row(panel.bottom() - 1), buf);
+        true
     }
 
     fn draw_row(&self, buf: &mut Buffer, row: Rect, index: usize) {
@@ -136,18 +223,18 @@ impl Picker {
         let x = row.x + inset;
         let available = usize::from(row.width - inset);
         if let Some(s) = self.sessions.get(index) {
-            let label = if self.current.as_ref() == Some(&s.name) {
+            let label = if self.current.as_ref() == Some(s.name()) {
                 "Current"
-            } else if s.attached {
+            } else if s.attached() {
                 "Attached"
-            } else if s.size.is_none() {
+            } else if matches!(s, Entry::Saved(_)) {
                 "Saved"
             } else {
                 "Detached"
             };
             let dot = if label == "Current" {
                 self.accent
-            } else if s.attached || s.size.is_none() {
+            } else if s.attached() || matches!(s, Entry::Saved(_)) {
                 self.ui.muted
             } else {
                 self.available
@@ -162,8 +249,9 @@ impl Picker {
                 buf.set_string(end + 1, row.y, label, text.fg(dot));
             }
             if row.width >= 45
-                && let Some((w, h)) = s.size
+                && let Entry::Live(info) = s
             {
+                let (w, h) = (info.width, info.height);
                 end -= 15;
                 buf.set_string(end, row.y, format!("{w:>4} × {h:<4}"), muted);
             }
@@ -171,7 +259,7 @@ impl Picker {
                 buf.set_string(row.x, row.y, " ▸", accent);
             }
             let max = usize::from(end - x);
-            let name = s.name.as_str();
+            let name = s.name().as_str();
             let style = if selected { accent.bold() } else { text };
             if name.len() > max {
                 buf.set_stringn(x, row.y, name, max - 1, style);

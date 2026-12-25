@@ -165,7 +165,24 @@ pub(crate) fn saved() -> Result<Vec<Name>> {
 }
 
 pub(crate) fn forget(name: Name) -> Result<()> {
-    let (_lock, path) = lock(&name)?;
+    remove(&name, None)
+}
+
+/// Pin the saved file while asking for confirmation, without holding a lock
+/// that would prevent a different client from restoring the session.
+pub(super) fn identify(name: &Name) -> Result<fs::Metadata> {
+    let (_lock, path) = lock(name)?;
+    Ok(fs::symlink_metadata(path)?)
+}
+
+pub(super) fn remove(name: &Name, expected: Option<&fs::Metadata>) -> Result<()> {
+    let (_lock, path) = lock(name)?;
+    if let Some(expected) = expected {
+        ensure!(
+            unchanged(&path, expected),
+            "saved session changed, try again"
+        );
+    }
     fs::remove_file(&path).with_context(|| format!("remove {}", path.display()))
 }
 
@@ -174,25 +191,18 @@ struct Previous {
     file: fs::Metadata,
 }
 
-impl Previous {
-    fn unchanged(&self, path: &Path, bytes: &[u8]) -> bool {
-        // The live host remains authoritative if the checkpoint was deleted,
-        // truncated, replaced or made public between flushes.
-        self.bytes == bytes
-            && fs::symlink_metadata(path).is_ok_and(|now| {
-                let stamp = |m: &fs::Metadata| {
-                    (
-                        m.dev(),
-                        m.ino(),
-                        m.len(),
-                        m.mode(),
-                        m.ctime(),
-                        m.ctime_nsec(),
-                    )
-                };
-                stamp(&now) == stamp(&self.file)
-            })
-    }
+fn unchanged(path: &Path, file: &fs::Metadata) -> bool {
+    let stamp = |m: &fs::Metadata| {
+        (
+            m.dev(),
+            m.ino(),
+            m.len(),
+            m.mode(),
+            m.ctime(),
+            m.ctime_nsec(),
+        )
+    };
+    fs::symlink_metadata(path).is_ok_and(|now| stamp(&now) == stamp(file))
 }
 
 fn write(path: &Path, mut desktop: Desktop, previous: &mut Option<Previous>) -> Result<()> {
@@ -203,7 +213,7 @@ fn write(path: &Path, mut desktop: Desktop, previous: &mut Option<Previous>) -> 
     ensure!(bytes.len() as u64 <= LIMIT, "checkpoint too large");
     if previous
         .as_ref()
-        .is_some_and(|last| last.unchanged(path, &bytes))
+        .is_some_and(|last| last.bytes == bytes && unchanged(path, &last.file))
     {
         return Ok(());
     }

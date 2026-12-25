@@ -251,6 +251,88 @@ fn switch_reserves_the_next_host_without_interrupting_a_busy_session() {
 }
 
 #[test]
+fn sessions_component_deletes_saved_and_live_desktops_in_place() {
+    let home = Home::new();
+    let work = home.run(&["open", "work"]);
+    let viewer = Viewer::attach(&work);
+    let press = |code| {
+        viewer.key(code, true);
+        viewer.key(code, false);
+    };
+    for saved in [true, false] {
+        home.run(&["session", "create", "other"]);
+        if saved {
+            home.run(&["session", "stop", "other"]);
+        }
+        let picker = home.run(&["-s", "work", "component", "run", "sessions"]);
+        let text = || {
+            home.run(&[
+                "-s",
+                "work",
+                "component",
+                "inspect",
+                picker["id"].as_str().unwrap(),
+            ])["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        assert!(text().contains("other"));
+        press(40); // d
+        until(|| text().contains("Delete 'other'?"));
+        press(57); // n
+        until(|| text().contains("Current"));
+        press(40);
+        until(|| text().contains("Delete 'other'?"));
+        press(29); // y
+        until(|| {
+            !text().contains("other")
+                && home.run(&["session", "list"]).as_array().unwrap().len() == 1
+        });
+        assert!(text().contains("Current"));
+        assert!(
+            !home
+                .run(&["session", "saved"])
+                .as_array()
+                .unwrap()
+                .contains(&json!("other"))
+        );
+        press(9); // Escape closes the picker
+        until(|| {
+            home.run(&["-s", "work", "pane", "list"])
+                .as_array()
+                .unwrap()
+                .len()
+                == 1
+        });
+    }
+}
+
+#[test]
+fn sessions_component_can_delete_its_own_desktop_after_confirmation() {
+    let home = Home::new();
+    let work = home.run(&["open", "work"]);
+    let viewer = Viewer::attach(&work);
+    let picker = home.run(&["-s", "work", "component", "run", "sessions"]);
+    let id = picker["id"].as_str().unwrap();
+    // With only the current desktop running, the initial selection is New.
+    for key in [45, 40] {
+        // k, d
+        viewer.key(key, true);
+        viewer.key(key, false);
+    }
+    until(|| {
+        home.run(&["-s", "work", "component", "inspect", id])["text"]
+            .as_str()
+            .unwrap()
+            .contains("Closes this desktop")
+    });
+    viewer.key(29, true); // y
+    until(|| home.run(&["session", "list"]) == json!([]));
+    assert_eq!(home.run(&["session", "saved"]), json!([]));
+}
+
+#[test]
 fn sessions_component_switches_and_closes_its_own_pane() {
     let home = Home::new();
     let info = home.run(&["open", "work"]);

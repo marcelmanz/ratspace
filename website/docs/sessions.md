@@ -31,6 +31,14 @@ Switching keeps the same window or console. The session you leave keeps
 running. If you started with plain `ratspace`, detaching from the named
 session takes you back to your original desktop.
 
+## Delete a session
+
+Highlight a session in the Sessions component, `ratspace open` or `ratspace attach`.
+Press <kbd>d</kbd> and confirm with <kbd>y</kbd>. Cancel with <kbd>n</kbd> or <kbd>Esc</kbd>.
+
+Deleting a session stops its running programs and removes its saved layout.
+Your project files stay on disk.
+
 ## Restore after a restart
 
 Ratspace saves named desktops automatically as you work. Try stopping one

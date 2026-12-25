@@ -1,5 +1,8 @@
 //! Shared selection, input and layout for the terminal and native Sessions pane.
+mod delete;
 mod draw;
+
+use delete::Deletion;
 
 use super::{Info, Name};
 use crate::{
@@ -27,34 +30,33 @@ pub(crate) enum Action {
 }
 
 #[derive(PartialEq, Eq)]
-pub(crate) struct Entry {
-    name: Name,
-    attached: bool,
-    // Only a live host has a current output size.
-    size: Option<(i32, i32)>,
+pub(crate) enum Entry {
+    Live(Info),
+    Saved(Name),
+}
+
+impl Entry {
+    fn name(&self) -> &Name {
+        match self {
+            Self::Live(info) => &info.name,
+            Self::Saved(name) => name,
+        }
+    }
+
+    fn attached(&self) -> bool {
+        matches!(self, Self::Live(info) if info.attached)
+    }
 }
 
 pub(crate) fn entries(live: Vec<Info>, saved: Vec<Name>) -> Vec<Entry> {
-    let mut rows: Vec<_> = live
-        .into_iter()
-        .map(|s| Entry {
-            name: s.name,
-            attached: s.attached,
-            size: Some((s.width, s.height)),
-        })
-        .collect();
+    let mut rows: Vec<_> = live.into_iter().map(Entry::Live).collect();
     // Prefer live hosts and keep the same session selected as its state changes.
-    let mut stopped = Vec::new();
+    let live_count = rows.len();
     for name in saved {
-        if !rows.iter().any(|row| row.name == name) {
-            stopped.push(Entry {
-                name,
-                attached: false,
-                size: None,
-            });
+        if !rows[..live_count].iter().any(|row| row.name() == &name) {
+            rows.push(Entry::Saved(name));
         }
     }
-    rows.extend(stopped);
     rows
 }
 
@@ -67,6 +69,8 @@ pub(crate) struct Picker {
     rows: Rect,
     name: String,
     editing: bool,
+    deleting: Option<Deletion>,
+    confirmation_visible: bool,
     pub error: Option<String>,
     ui: UiPalette,
     accent: Color,
@@ -85,7 +89,7 @@ impl Picker {
         let ui = UiPalette::new(theme)?;
         let selected = sessions
             .iter()
-            .position(|s| !s.attached && Some(&s.name) != current.as_ref())
+            .position(|s| !s.attached() && Some(s.name()) != current.as_ref())
             .unwrap_or(if mode == Mode::Attach {
                 0
             } else {
@@ -100,6 +104,8 @@ impl Picker {
             rows: Rect::default(),
             name: String::new(),
             editing: mode == Mode::Open,
+            deleting: None,
+            confirmation_visible: false,
             error: None,
             accent: ui::color(&theme.normal.yellow)?,
             available: ui::color(&theme.normal.green)?,
@@ -125,13 +131,18 @@ impl Picker {
         self.selected = match self.sessions.get(self.selected) {
             Some(old) => sessions
                 .iter()
-                .position(|s| s.name == old.name)
+                .position(|s| s.name() == old.name())
                 .unwrap_or_else(|| self.selected.min(sessions.len().saturating_sub(1))),
             None if self.mode == Mode::Attach => 0,
             None => sessions.len(),
         };
         self.sessions = sessions;
-        self.error = None;
+        if let Some(delete) = &self.deleting
+            && !delete.matches(self.sessions.get(self.selected))
+        {
+            self.deleting = None;
+            self.error = Some("Session changed, select it again".into());
+        }
         true
     }
 
@@ -149,23 +160,23 @@ impl Picker {
             && let Some(i) = self
                 .sessions
                 .iter()
-                .position(|s| s.name.as_str() == self.name)
+                .position(|s| s.name().as_str() == self.name)
         {
             self.selected = i;
             self.editing = self.mode == Mode::Open;
         }
         if let Some(session) = self.sessions.get(self.selected) {
-            if self.current.as_ref() == Some(&session.name) {
+            if self.current.as_ref() == Some(session.name()) {
                 return Action::Cancel;
             }
-            if session.attached {
-                self.error = Some(format!("In use. Run ratspace detach {}", session.name));
+            if session.attached() {
+                self.error = Some(format!("In use. Run ratspace detach {}", session.name()));
                 return Action::Redraw;
             }
-            if session.size.is_none() {
-                return Action::Restore(session.name.clone());
+            if matches!(session, Entry::Saved(_)) {
+                return Action::Restore(session.name().clone());
             }
-            return Action::Open(session.name.clone());
+            return Action::Open(session.name().clone());
         }
         if self.mode == Mode::Attach {
             return Action::Ignore;
@@ -179,10 +190,26 @@ impl Picker {
 
     pub fn event(&mut self, event: Event) -> Action {
         use KeyCode::*;
+        if self.deleting.is_some() {
+            return self.confirm_delete(event);
+        }
         let key = match event {
             Event::Key(k) if k.kind != KeyEventKind::Release => {
                 if k.code == Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
                     return Action::Cancel;
+                }
+                if matches!(k.code, Char('d') | Delete)
+                    && k.modifiers.is_empty()
+                    && k.kind == KeyEventKind::Press
+                    && let Some(entry) = self.sessions.get(self.selected)
+                {
+                    self.error = None;
+                    self.confirmation_visible = false;
+                    match Deletion::prepare(entry) {
+                        Ok(delete) => self.deleting = Some(delete),
+                        Err(e) => self.error = Some(e.to_string()),
+                    }
+                    return Action::Redraw;
                 }
                 k.code
             }
@@ -251,11 +278,15 @@ mod tests {
     use ratatui::buffer::Buffer;
 
     fn info(name: &str, attached: bool) -> Entry {
-        Entry {
+        Entry::Live(Info {
             name: name.parse().unwrap(),
+            pid: 42,
+            socket: format!("{name}/api-1").into(),
+            wayland_display: format!("{name}/wl-1").into(),
+            width: 1920,
+            height: 1080,
             attached,
-            size: Some((1920, 1080)),
-        }
+        })
     }
 
     #[test]
@@ -321,6 +352,63 @@ mod tests {
             modifiers: KeyModifiers::NONE,
         });
         assert!(matches!(picker.event(click), Action::Open(name) if name.as_str() == "last"));
+    }
+
+    #[test]
+    fn confirmation_follows_the_host_and_never_opens_another_row() {
+        for mode in [Mode::Open, Mode::Switch, Mode::Attach] {
+            let mut p = picker(mode, vec![info("work", false)]);
+            for cancel in [KeyCode::Char('n'), KeyCode::Esc, KeyCode::Enter] {
+                p.event(Event::Key(KeyCode::Char('d').into()));
+                assert!(p.deleting.is_some());
+                p.event(Event::Key(KeyCode::Down.into()));
+                assert_eq!(p.selected, 0);
+                assert!(matches!(p.event(Event::Key(cancel.into())), Action::Redraw));
+                assert!(p.deleting.is_none());
+            }
+            p.event(Event::Key(KeyCode::Char('d').into()));
+            p.refresh(vec![info("a", false), info("work", false)]);
+            assert_eq!(p.selected, 1);
+            assert!(p.deleting.is_some());
+            let mut replacement = info("work", false);
+            if let Entry::Live(host) = &mut replacement {
+                host.socket = "work/api-2".into();
+            }
+            p.refresh(vec![replacement]);
+            assert!(p.deleting.is_none());
+            assert!(p.error.is_some());
+        }
+    }
+
+    #[test]
+    fn cannot_confirm_a_clipped_name_or_repeat_a_confirmation() {
+        let mut p = picker(Mode::Open, vec![info("a-long-session-name", false)]);
+        p.event(Event::Key(KeyCode::Char('d').into()));
+        let mut yes = crossterm::event::KeyEvent::from(KeyCode::Char('y'));
+        for (width, height) in [(12, 5), (80, 2)] {
+            p.draw(&mut Buffer::empty(Rect::new(0, 0, width, height)));
+            assert!(matches!(p.event(Event::Key(yes)), Action::Ignore));
+        }
+        p.draw(&mut Buffer::empty(Rect::new(0, 0, 60, 8)));
+        assert!(p.confirmation_visible);
+        yes.kind = KeyEventKind::Repeat;
+        assert!(matches!(p.event(Event::Key(yes)), Action::Ignore));
+        assert!(p.deleting.is_some());
+    }
+
+    #[test]
+    fn a_new_session_name_can_start_with_d() {
+        for mode in [Mode::Open, Mode::Switch] {
+            let mut p = picker(mode, vec![info("work", false)]);
+            p.event(Event::Key(KeyCode::End.into()));
+            if mode == Mode::Switch {
+                p.event(Event::Key(KeyCode::Enter.into()));
+            }
+            for c in "dynamic".chars() {
+                p.event(Event::Key(KeyCode::Char(c).into()));
+            }
+            assert!(matches!(p.choose(),Action::Create(name) if name.as_str()=="dynamic"));
+        }
     }
 
     #[test]
