@@ -523,7 +523,7 @@ impl State {
             output.change_current_state(
                 Some(smithay::output::Mode {
                     size: self.output_size.into(),
-                    refresh: 60_000,
+                    refresh: output.current_mode().map_or(60_000, |mode| mode.refresh),
                 }),
                 None,
                 Some(smithay::output::Scale::Fractional(scale_factor)),
