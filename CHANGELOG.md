@@ -2,17 +2,17 @@
 
 ### ratspace v0.3.0 🐀🌌
 
-- **[Persistent sessions](https://ratspace.io/docs/sessions.html)** keep terminals, graphical apps and components running. Start with `ratspace open work`, detach with `Super+D` and return with `ratspace attach work`.
-- **[Session recovery](https://ratspace.io/docs/sessions.html#restore-after-a-restart)** restores layouts, directories, Space positions and component connections after a reboot. Ratspace [asks before resuming](https://ratspace.io/docs/sessions.html#resume-a-command) agents and saved commands.
-- The **[session picker](https://ratspace.io/docs/sessions.html#switch-sessions)** lets you switch, reload or [delete sessions](https://ratspace.io/docs/sessions.html#delete-a-session) from the CLI or the Sessions component.
-- **[Headless mode](https://ratspace.io/docs/sessions.html#run-without-a-display)** runs desktops without a display. On a [Linux console](https://ratspace.io/docs/#run-ratspace), plain `ratspace` now detects TTY mode automatically.
-- **[Super is the new default leader](https://ratspace.io/docs/#configuration)** across all modes. Existing leader settings still take precedence.
-- **[Window grouping](https://ratspace.io/docs/api.html#group-windows-by-tab)** lets you move a pane to another tab with `Super+Shift` and a number from 1 to 9, script tab layouts or group apps automatically by Wayland app ID.
-- **Graphical apps** now open child dialogs in linked panes. Firefox extension popups stay inside the browser and Electron apps like Discord detect Wayland.
-- **[Live config reload](https://ratspace.io/docs/#configuration)** applies edits with `ratspace reload`. Tune [animation timings](https://ratspace.io/docs/#animations) and two-finger scrolling without restarting.
-- The **[component picker](https://ratspace.io/docs/components.html#open-a-component)** supports `hjkl` and `/` search. Built-ins launch from any directory and [connections](https://ratspace.io/docs/components.html#connect-panes) light up as data moves.
-- **Rendering** is faster for terminal text and the Space starfield. Apps using enhanced keyboard input can distinguish `Shift+Enter` from `Ctrl+Enter`.
-- **[Building Ratspace](https://ratspace.io/docs/#install-ratspace)** now requires Rust 1.101 or newer.
+- **[Persistent sessions](https://ratspace.io/docs/sessions.html)**: Start with `ratspace open work`, detach with `Super+D` and reconnect with `ratspace attach work`. Terminals, apps and components keep running on the same machine.
+- **[Session recovery](https://ratspace.io/docs/sessions.html#restore-after-a-restart)**: After a reboot, `ratspace open work` restores your layout, directories and component connections. Ratspace asks before resuming agents and saved commands.
+- **[Session picker](https://ratspace.io/docs/sessions.html#switch-sessions)**: Switch desktops, reload settings or delete sessions from the CLI or the Sessions component.
+- **[Headless mode](https://ratspace.io/docs/sessions.html#run-without-a-display)**: Run a desktop without a display using `ratspace open work --headless`. On a [Linux console](https://ratspace.io/docs/#run-ratspace), `ratspace` now detects TTY mode automatically.
+- **[Shortcuts](https://ratspace.io/docs/#key-bindings)**: Super is the new default leader. Existing settings take precedence. Move a pane with `Super+Shift` and a tab number or [group apps automatically](https://ratspace.io/docs/api.html#group-windows-by-tab).
+- **[Live config reload](https://ratspace.io/docs/#configuration)**: Tune [animation timings](https://ratspace.io/docs/#animations) and two-finger scrolling, then run `ratspace reload` without restarting your apps.
+- **Wayland apps**: Child dialogs open in linked panes. Firefox extension popups stay inside the browser. Electron apps can detect the Wayland session.
+- **[Components](https://ratspace.io/docs/components.html#open-a-component)**: Search with `/`, navigate with `hjkl` and see data travel along [connections](https://ratspace.io/docs/components.html#connect-panes). Built-ins launch from any directory.
+- **Desktop**: The splash screen now accepts `Enter` and `q`. Terminal text and stars render faster. Apps with enhanced keyboard input can distinguish `Shift+Enter` from `Ctrl+Enter`.
+- **[Website](https://ratspace.io/)**: Watch Ratspace launch from a TTY and try a [coding agent workflow](https://ratspace.io/#components) with connected components.
+- **[Building from source](https://ratspace.io/docs/#install-ratspace)**: Ratspace now requires Rust 1.101 or newer.
 
 ### ratspace v0.2.0 🐀🌌
 
