@@ -267,12 +267,11 @@ fn external_component_requires_approval_and_reuses_its_connections() {
     home.run(&["session", "stop", "work"]);
     home.run(&["open", "work"]);
     let inspect = || home.run(&["component", "inspect", "pane-2"]);
-    assert!(
+    until(|| {
         inspect()["text"]
             .as_str()
-            .unwrap()
-            .contains("Restart this component?")
-    );
+            .is_some_and(|text| text.contains("Restart this component?"))
+    });
     assert_eq!(fs::read_to_string(&runs).unwrap().lines().count(), 1);
     home.run(&["send", "-b", "pane-2", "--key", "y"]);
     until(|| fs::read_to_string(&runs).unwrap().lines().count() == 2);
