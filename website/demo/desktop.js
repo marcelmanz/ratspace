@@ -17,6 +17,7 @@
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
   const steps = [
+    ['tty', 2250, 'Launch your desktop from a TTY'],
     ['terminal', 2000, 'Start a dev server'],
     ['split', 1800, 'Split the terminal'],
     ['space', 1000, 'Switch to Space'],
@@ -91,7 +92,7 @@
     step = index
     desktop.dataset.stage = stage
     desktop.inert = !ready
-    desktop.querySelector('.view-name').textContent = ['Terminal', 'Multiplexer'][index] ?? 'Space'
+    desktop.querySelector('.view-name').textContent = index < startsAt('space') ? 'Multiplexer' : 'Space'
     explorer.setAttribute('aria-hidden', index < startsAt('explore'))
     reader.setAttribute('aria-hidden', index < startsAt('preview'))
     client.classList.toggle('can-toggle', ready)

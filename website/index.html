@@ -5,13 +5,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#101727">
   <title>Ratspace: Your terminals and apps, together in one space 🐀🌌</title>
-  <meta name="description" content="Ratspace: Your terminals and apps, together in one space 🐀🌌">
+  <meta name="description" content="Ratspace is a Wayland desktop environment for Linux. Start it from a TTY and run graphical apps inside your terminal multiplexer.">
   <link rel="canonical" href="https://ratspace.io/">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Ratspace">
   <meta property="og:url" content="https://ratspace.io/">
   <meta property="og:title" content="Ratspace: Your terminals and apps, together in one space 🐀🌌">
-  <meta property="og:description" content="A Wayland desktop for Linux. Run graphical apps inside your terminal multiplexer and zoom out to see your entire workspace.">
+  <meta property="og:description" content="Ratspace is a Wayland desktop environment for Linux. Start it from a TTY and run graphical apps inside your terminal multiplexer.">
   <meta property="og:image" content="https://ratspace.io/assets/ratspace-social.png">
   <meta property="og:image:type" content="image/png">
   <meta property="og:image:width" content="1280">
@@ -19,7 +19,7 @@
   <meta property="og:image:alt" content="A pixel art astronaut rat floats above the gold Ratspace wordmark and the words 'A new desktop experience.'">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Ratspace: Your terminals and apps, together in one space 🐀🌌">
-  <meta name="twitter:description" content="A Wayland desktop for Linux. Run graphical apps inside your terminal multiplexer and zoom out to see your entire workspace.">
+  <meta name="twitter:description" content="Ratspace is a Wayland desktop environment for Linux. Start it from a TTY and run graphical apps inside your terminal multiplexer.">
   <meta name="twitter:image" content="https://ratspace.io/assets/ratspace-social.png">
   <meta name="twitter:image:alt" content="A pixel art astronaut rat floats above the gold Ratspace wordmark and the words 'A new desktop experience.'">
   <link rel="icon" href="assets/rat.svg">
@@ -53,11 +53,11 @@
   <main>
     <section class="hero wrap">
       <div class="intro">
-        <p class="eyebrow"><span class="spark">✦</span> A new desktop experience</p>
+        <p class="eyebrow"><span class="spark">✦</span> A Wayland desktop environment for Linux</p>
         <h1><span>Your terminals</span><br><span>and apps, together</span><br><span>in </span><em>one space</em></h1>
         <p class="lede">
-          <span>Run graphical apps right inside your terminal multiplexer.</span>
-          <span>Arrange everything for your workflow on an endless space.</span>
+          <span>Run <code>ratspace</code> from a Linux console (TTY).</span>
+          <span>Open graphical apps in your terminal multiplexer.</span>
         </p>
         <div class="links">
           <a class="button" href="docs/">
@@ -72,6 +72,12 @@
       <div class="demo" role="group" aria-label="Interactive Ratspace desktop demo">
         <div class="demo-hint"></div>
         <div class="desktop" data-stage="waiting" inert>
+          <div class="tty" aria-hidden="true">
+            <div>Arch Linux (tty1)</div>
+            <div class="login">ratatui login: <span>orhun</span></div>
+            <div class="password">Password:</div>
+            <div class="launch">[orhun@ratatui ~]$ <span>ratspace</span></div>
+          </div>
           <svg class="deck-sky" viewBox="0 0 900 540" preserveAspectRatio="none" aria-hidden="true">
             <use href="architecture/desktop.svg#skyline"/>
           </svg>
