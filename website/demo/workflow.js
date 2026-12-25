@@ -15,6 +15,63 @@
   let visible = false
   let paused = false
   let timer
+  let opening = []
+
+  // The picker turns into the new pane. Follow the drag from its source edge.
+  function launch(name) {
+    demo.dataset.launch = name
+    demo.inert = true
+    const first = name === 'artifacts'
+    const pane = demo.querySelector(first ? '.artifacts' : '.inspect')
+    const choice = first ? { left: '26%', top: '79%' } : { left: '76%', top: '86%' }
+    const source = first ? { left: '26%', top: '53%' } : { left: '48%', top: '76.5%' }
+    const target = first ? { left: '26%', top: '63%' } : { left: '57%', top: '76.5%' }
+    const duration = 2400
+    const dragStart = .7
+    const dragEnd = .9
+    const pointer = demo.querySelector('.flow-pointer').animate([
+      { ...choice, opacity: 0, transform: 'translate(50%, 50%)' },
+      { ...choice, opacity: 1, transform: 'none', offset: .22 },
+      { ...choice, transform: 'scale(.75)', offset: .36 },
+      { ...choice, transform: 'none', offset: .42, easing: 'ease-in-out' },
+      { ...source, offset: .66 },
+      { ...source, offset: dragStart },
+      { ...target, opacity: 1, offset: dragEnd },
+      { ...target, opacity: 0 }
+    ], duration)
+    opening = [
+      pointer,
+      demo.querySelector('.picker').animate([
+        { opacity: 0, transform: 'scale(.9)' },
+        { opacity: 1, transform: 'none', offset: .24 },
+        { opacity: 1, offset: .9 },
+        { opacity: 0 }
+      ], { duration: 1000, fill: 'forwards' }),
+      pane.animate({ opacity: [0, 1] }, { delay: 900, duration: 180, fill: 'backwards' }),
+      demo.querySelector(`#${name}-wire`).animate({
+        transform: [first ? 'scaleY(0)' : 'scaleX(0)', 'none'],
+        stroke: ['var(--gold)', 'var(--gold)']
+      }, { delay: duration * dragStart, duration: duration * (dragEnd - dragStart), fill: 'backwards' }),
+      pane.querySelector('.body').animate({ opacity: [0, 1] }, {
+        delay: duration * dragEnd, duration: 200, fill: 'backwards'
+      })
+    ]
+    pointer.onfinish = () => {
+      finishLaunch()
+      if (first) launch('preview')
+      schedule()
+    }
+  }
+
+  function finishLaunch() {
+    for (const animation of opening) {
+      animation.onfinish = null
+      animation.cancel()
+    }
+    opening = []
+    delete demo.dataset.launch
+    demo.inert = false
+  }
 
   function pulse(name, delay = 0) {
     if (!visible || reduced.matches) return
@@ -59,13 +116,23 @@
 
   function schedule() {
     clearTimeout(timer)
-    if (!visible || document.hidden || paused || reduced.matches) {
+    const playing = visible && !document.hidden && !paused && !reduced.matches
+    if (opening.length) {
+      for (const animation of opening) {
+        if (animation.playState === 'finished') continue
+        if (playing) animation.play()
+        else animation.pause()
+      }
+      return
+    }
+    if (!playing) {
       demo.querySelector('.signals').getAnimations({ subtree: true }).forEach(animation => animation.cancel())
       return
     }
     transfer()
     timer = setTimeout(() => {
       show((step + 1) % steps.length)
+      if (step === 0) launch('artifacts')
       schedule()
     }, step === steps.length - 1 ? 4200 : 3000)
   }
@@ -85,8 +152,10 @@
     }
   })
   function reset() {
+    finishLaunch()
     toggle.hidden = reduced.matches
     show(reduced.matches ? steps.length - 1 : 0)
+    if (!reduced.matches) launch('artifacts')
     pause(false)
   }
   reset()

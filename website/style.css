@@ -155,8 +155,17 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
 .workflow .activity, .workflow .spend { left: 57%; width: 39%; height: 21% }
 .workflow .activity { top: 5% }
 .workflow .spend { top: 32% }
-.workflow .artifacts { left: 4%; top: 63%; width: 44%; height: 27% }
-.workflow .inspect { left: 57%; top: 63%; width: 39%; height: 27% }
+.workflow .artifacts, [data-launch=artifacts] .picker { left: 4%; top: 63%; width: 44%; height: 27% }
+.workflow .inspect, [data-launch=preview] .picker { left: 57%; top: 63%; width: 39%; height: 27% }
+.workflow .picker { display: none; border-color: #9dcafb }
+.workflow[data-launch] .picker { display: grid; grid-template-rows: auto 1fr }
+.workflow .picker .body { display: grid; padding: .3em .65em; align-items: center }
+.workflow .picker .body div { padding: .16em .5em }
+[data-launch=artifacts] .inspect, [data-launch=artifacts] #preview-wire { visibility: hidden }
+[data-launch=artifacts] .picker .body div:nth-child(2),
+[data-launch=preview] .picker .body div:nth-child(3) { color: var(--gold); background: #2b3d56 }
+.flow-pointer { position: absolute; width: 3.4%; opacity: 0; pointer-events: none }
+.workflow .cables path[id] { transform-box: fill-box; transform-origin: top left }
 .workflow .body { padding: .8em }
 .workflow strong { color: #91caff }
 .workflow .command .body { padding-block: .55em }
