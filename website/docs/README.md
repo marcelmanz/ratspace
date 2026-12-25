@@ -4,7 +4,7 @@ Run terminals and graphical apps side by side on Linux.
 
 ## Install Ratspace
 
-**Cargo**
+**Cargo** (Rust 1.101 or newer)
 
 ```sh
 cargo install ratspace --features tty

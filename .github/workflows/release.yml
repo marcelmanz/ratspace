@@ -26,7 +26,9 @@ jobs:
             libpixman-1-dev libudev-dev libwayland-dev libxkbcommon-dev
 
       - name: Build with TTY support
-        run: cargo build --locked --release --package ratspace --features tty
+        run: |
+          rustup update stable --no-self-update
+          cargo +stable build --locked --release --package ratspace --features tty
 
       - name: Package Linux x86-64 binary
         run: |
