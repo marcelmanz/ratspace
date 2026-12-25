@@ -1,14 +1,13 @@
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::VecDeque,
     env,
-    ffi::OsStr,
     io::{self, Read, Write},
     os::{
         fd::{AsFd, BorrowedFd},
         unix::net::UnixStream,
     },
     path::{Path, PathBuf},
-    sync::mpsc::{self, Receiver, SyncSender, TryRecvError},
+    sync::mpsc::{Receiver, TryRecvError},
     thread::{self, JoinHandle},
 };
 
@@ -20,7 +19,10 @@ use smithay::reexports::rustix::{
     io::Errno,
 };
 
-use crate::config;
+use crate::{
+    config,
+    multiplexer::{OutputSender, PaneHost},
+};
 
 /// Owns the shell PTY and relays its output to the app loop.
 pub struct PtySession {
@@ -50,6 +52,10 @@ pub(crate) struct CommandSpec {
     pub argv: Vec<String>,
     pub cwd: std::path::PathBuf,
     pub label: Option<String>,
+    #[serde(default)]
+    pub resume: bool,
+    #[serde(skip)]
+    pub confirm: bool,
 }
 
 impl PtySession {
@@ -69,8 +75,7 @@ impl PtySession {
     pub fn new(
         cols: u16,
         rows: u16,
-        wayland_display: &OsStr,
-        environment: &HashMap<String, String>,
+        host: &PaneHost,
         pane_id: &str,
         spec: Option<&CommandSpec>,
     ) -> Result<Self> {
@@ -91,10 +96,18 @@ impl PtySession {
         let (cancel_read, cancel_write) =
             UnixStream::pair().context("create PTY cancellation signal")?;
         let writer = pair.master.take_writer().context("open PTY writer")?;
-        let mut command = if let Some(spec) = spec {
+        let mut command = if let Some(spec) = spec.filter(|s| s.confirm) {
+            let mut command = CommandBuilder::new(env::current_exe()?);
+            anyhow::ensure!(
+                !Self::is_current_executable(Path::new(&command.get_shell())),
+                "the default shell points to Ratspace"
+            );
+            command.args(["resume-pane", "--"]);
+            command.args(&spec.argv);
+            command
+        } else if let Some(spec) = spec.filter(|s| !s.argv.is_empty()) {
             let mut command = CommandBuilder::new(&spec.argv[0]);
             command.args(&spec.argv[1..]);
-            command.cwd(&spec.cwd);
             command
         } else {
             let command = CommandBuilder::new_default_prog();
@@ -104,10 +117,17 @@ impl PtySession {
             );
             command
         };
-        for (name, value) in environment {
+        if let Some(spec) = spec {
+            command.cwd(&spec.cwd);
+        }
+        for (name, value) in &host.environment {
             command.env(name, value);
         }
-        command.env(config::WAYLAND_DISPLAY, wayland_display);
+        command.env_remove("WAYLAND_SOCKET");
+        if host.headless {
+            command.env_remove("DISPLAY");
+        }
+        command.env(config::WAYLAND_DISPLAY, &host.display);
         command.env("RATSPACE_PANE", pane_id);
         let child = pair
             .slave
@@ -117,7 +137,7 @@ impl PtySession {
         let child = ChildGuard::new(child);
 
         // Backpressure a noisy shell instead of building an unbounded output queue.
-        let (output_tx, output) = mpsc::sync_channel(64);
+        let (output_tx, output) = host.output_channel(64);
         let reader_thread = thread::Builder::new()
             .name("ratspace-pty-reader".into())
             .spawn(move || relay_output(reader, reader_fd, cancel_read, output_tx))
@@ -132,6 +152,10 @@ impl PtySession {
             cancel_reader: Some(cancel_write),
             child,
         })
+    }
+
+    pub(crate) fn has_pending_input(&self) -> bool {
+        !self.pending_input.is_empty()
     }
 
     pub(crate) fn has_input_capacity(&self, len: usize) -> bool {
@@ -283,7 +307,7 @@ fn relay_output(
     mut reader: impl Read,
     reader_fd: impl AsFd,
     cancel_read: impl AsFd,
-    output: SyncSender<Vec<u8>>,
+    output: OutputSender<Vec<u8>>,
 ) {
     let mut buffer = [0_u8; 8192];
     let mut fds = [
@@ -352,14 +376,14 @@ impl Drop for ChildGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
+    use std::{sync::mpsc, time::Duration};
 
     #[test]
     fn relay_stops_on_cancel_with_pty_still_open() {
         let (reader, mut writer) = UnixStream::pair().unwrap();
         let reader_fd = reader.try_clone().unwrap();
         let (cancel_read, cancel_write) = UnixStream::pair().unwrap();
-        let (output_tx, output) = mpsc::sync_channel(1);
+        let (output_tx, output) = OutputSender::channel(1, None);
         let (done_tx, done) = mpsc::channel();
         let thread = thread::spawn(move || {
             relay_output(reader, reader_fd, cancel_read, output_tx);
@@ -381,7 +405,7 @@ mod tests {
         let (reader, mut writer) = UnixStream::pair().unwrap();
         let reader_fd = reader.try_clone().unwrap();
         let (cancel_read, _cancel_write) = UnixStream::pair().unwrap();
-        let (output_tx, output) = mpsc::sync_channel(0);
+        let (output_tx, output) = OutputSender::channel(0, None);
         let (done_tx, done) = mpsc::channel();
         let thread = thread::spawn(move || {
             relay_output(reader, reader_fd, cancel_read, output_tx);

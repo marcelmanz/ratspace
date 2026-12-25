@@ -7,6 +7,7 @@ use ratatui::{
 use crate::config::ThemeConfig;
 
 /// Holds the configured terminal colors used by the compositor.
+#[derive(PartialEq)]
 pub(super) struct Palette {
     foreground: Color,
     background: Color,

@@ -45,8 +45,8 @@
       guides: [[42, 44], [858, 44], [42, 484], [858, 484]], target: 'display'
     },
     display: {
-      title: 'One frame.',
-      text: 'Ratspace uses <a href="https://github.com/Smithay/smithay">Smithay</a> to bring terminals, graphical apps and components together on one desktop.',
+      title: 'The compositor.',
+      text: 'Ratspace is a Wayland compositor built with <a href="https://github.com/Smithay/smithay">Smithay</a>. It can drive your display and handle input without another desktop running.',
       pin: [900, 506], depth: 182
     }
   }

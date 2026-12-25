@@ -22,7 +22,10 @@ impl Terminal {
         let size = Size::new(rows.max(1), cols.max(1)).context("make terminal size")?;
         // Keep existing shell output when a larger font leaves fewer columns.
         // Full-screen applications redraw their own alternate screen.
-        let options = fux_vt::Options::default().with(fux_vt::Feature::Reflow);
+        let options = fux_vt::Options::default()
+            .with(fux_vt::Feature::Reflow)
+            // Let applications negotiate modified keys with the per-pane encoder.
+            .with(fux_vt::Feature::KittyKeyboard);
         let emulator = Parser::with_options(size, 8 * 1024 * 1024, options)
             .context("create terminal emulator")?;
         Ok(Self {

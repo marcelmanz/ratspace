@@ -8,6 +8,7 @@ mod picker;
 mod ports;
 mod preview;
 mod processes;
+mod sessions;
 mod worktrees;
 
 use clap::ValueEnum;
@@ -16,8 +17,28 @@ use ratspace_component::workspace::Scope;
 #[derive(Clone, Copy)]
 pub(crate) struct Launch<'a> {
     pub name: &'a str,
+    pub confirm: bool,
     pub scope: Scope,
     pub file: Option<&'a str>,
+}
+
+impl Launch<'_> {
+    /// A pane can outlive its directory or lose access to /proc/<pid>/cwd.
+    /// Only bundled components may fall back to another working directory.
+    pub(crate) fn directory(
+        &self,
+        cwd: Option<std::path::PathBuf>,
+    ) -> anyhow::Result<std::path::PathBuf> {
+        if let Some(cwd) = cwd {
+            return Ok(cwd);
+        }
+        if Builtin::recognizes(self.name)
+            && let Some(home) = dirs::home_dir().filter(|path| path.is_dir())
+        {
+            return Ok(home);
+        }
+        anyhow::bail!("cannot determine source pane directory")
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -36,8 +57,10 @@ pub(crate) enum Builtin {
     Artifacts,
     /// Open a shell in a Git worktree
     Worktrees,
-    /// Track session spend and token usage
+    /// Track agent spend and token usage
     Costs,
+    /// Switch between local sessions or create one
+    Sessions,
     /// Choose a component for this pane
     Picker,
 }
@@ -67,6 +90,7 @@ impl Builtin {
             Self::Artifacts => monitor::project("No recent files", artifacts::rows, preview::open),
             Self::Worktrees => monitor::project("No worktrees", worktrees::rows, worktrees::open),
             Self::Costs => monitor::costs(),
+            Self::Sessions => sessions::run(),
             Self::Picker => picker::run(),
             Self::Explorer => explorer::run(),
             Self::Activity => monitor::run("No reported activity", activity::rows),

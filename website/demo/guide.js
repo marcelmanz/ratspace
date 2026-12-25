@@ -21,24 +21,24 @@
     [
       ['launch', 'firefox', 'Type the command', client],
       ['browser', 'Enter', 'Open Firefox', client],
-      ['terminal', 'Leader+Enter', 'Show the shell', client],
-      ['restore', 'Leader+Enter', 'Return to Firefox', client]
+      ['terminal', 'Super+Enter', 'Show the shell', client],
+      ['restore', 'Super+Enter', 'Return to Firefox', client]
     ],
     [
-      ['split', 'Leader+N', 'Split the pane', shell],
-      ['previous', 'Leader+H', 'Focus the left pane', client],
-      ['next', 'Leader+L', 'Focus the right pane', shell]
+      ['split', 'Super+N', 'Split the pane', shell],
+      ['previous', 'Super+H', 'Focus the left pane', client],
+      ['next', 'Super+L', 'Focus the right pane', shell]
     ],
     [
-      ['explore', 'Leader+E', 'Open Explorer', explorer],
+      ['explore', 'Super+E', 'Open Explorer', explorer],
       ['select', '↓', 'Select README.md', explorer],
       ['preview', 'p', 'Preview README.md', reader, 2200]
     ],
     [
-      ['space', 'Leader+Space', 'Enter Space', reader, 1900],
+      ['space', 'Super+Space', 'Enter Space', reader, 1900],
       ['grab', 'Drag', 'Grab the title bar', reader, 850],
       ['drag', 'Drag', 'Move the pane', reader, 1900],
-      ['tile', 'Leader+Space', 'Tile the panes', reader]
+      ['tile', 'Super+Space', 'Tile the panes', reader]
     ]
   ]
   let chapter = 0

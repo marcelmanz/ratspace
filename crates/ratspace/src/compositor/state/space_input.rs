@@ -4,7 +4,6 @@ use smithay::backend::input::{
     AbsolutePositionEvent, Axis, ButtonState, Event, GesturePinchUpdateEvent, InputBackend,
     InputEvent, MouseButton, PointerAxisEvent, PointerButtonEvent, PointerMotionEvent,
 };
-use smithay::input::pointer::AxisFrame;
 
 use super::State;
 
@@ -226,11 +225,6 @@ impl State {
                 None
             }
             InputEvent::PointerAxis { event } => {
-                if event.source() == smithay::backend::input::AxisSource::Finger
-                    && event.amount(Axis::Vertical) == Some(0.0)
-                {
-                    self.terminal_scroll = (None, 0.0);
-                }
                 let vertical = event
                     .amount(Axis::Vertical)
                     .or_else(|| event.amount_v120(Axis::Vertical).map(|v| v / 8.0))
@@ -290,13 +284,7 @@ impl State {
                     return None;
                 } else if matches!(self.space.focus, Some(super::space::Target::Terminal(_)))
                     && vertical != 0.0
-                    && self.scroll_terminal(
-                        self.pointer_location.unwrap_or((0.0, 0.0)),
-                        event
-                            .amount_v120(Axis::Vertical)
-                            .map(|v| v / 120.0)
-                            .unwrap_or(vertical / 24.0),
-                    )
+                    && self.scroll_terminal::<I>(location, &event)
                 {
                     return None;
                 } else if matches!(self.space.focus, Some(super::space::Target::App(_)))
@@ -304,37 +292,14 @@ impl State {
                         .surface_at_pointer(self.pointer_location.unwrap_or((0.0, 0.0)))
                         .is_some()
                 {
-                    let mut frame =
-                        AxisFrame::new(Event::time(&event) as u32).source(event.source());
-                    for axis in [Axis::Horizontal, Axis::Vertical] {
-                        if let Some(value) = event.amount(axis) {
-                            if value == 0.0
-                                && event.source() == smithay::backend::input::AxisSource::Finger
-                            {
-                                frame = frame.stop(axis);
-                            } else if value != 0.0 {
-                                frame = frame.value(axis, value);
-                            }
-                        }
-                        if let Some(steps) = event.amount_v120(axis) {
-                            frame = frame.v120(axis, steps as i32);
-                        }
-                        frame = frame.relative_direction(axis, event.relative_direction(axis));
-                    }
-                    let pointer = self.seat.get_pointer().expect("pointer was created");
-                    pointer.axis(self, frame);
-                    pointer.frame(self);
+                    self.forward_scroll::<I>(&event);
                     return None;
                 } else {
                     self.cancel_space_camera();
                     let before = (self.space.x.floor(), self.space.y.floor());
                     let (cw, ch) = self.space_cell_size().unwrap_or((10.0, 10.0));
-                    let speed = if matches!(
-                        event.source(),
-                        smithay::backend::input::AxisSource::Finger
-                            | smithay::backend::input::AxisSource::Continuous
-                    ) {
-                        1.8
+                    let speed = if super::touchpad::continuous(event.source()) {
+                        1.8 * self.touchpad_scroll_speed
                     } else {
                         1.0
                     };

@@ -61,7 +61,7 @@
       return [heart.left + heart.width * .18, heart.top + 61, -12, Math.max(42, size)]
     }
     const panes = workflow.getBoundingClientRect()
-    if (narrow) return [panes.left + panes.width * .075, panes.top + panes.height * .12, 12, 36]
+    if (narrow) return [panes.right - 20, panes.top - 16, 12, 36]
     return [x, panes.top + panes.height * .35, 8, size]
   }
 

@@ -1,5 +1,5 @@
 //! Combine explicitly reported session totals with estimates from local agent usage.
-mod discover;
+use crate::agent as discover;
 mod usage;
 
 use super::{

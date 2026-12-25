@@ -1,5 +1,8 @@
 //! Human and script friendly client for the local workspace API.
 mod component;
+mod picker;
+mod session;
+use session::SessionCommand;
 
 use component::ComponentCommand;
 use ratspace_component::workspace::request;
@@ -20,13 +23,28 @@ use std::{
     after_help = "IDs are stable for this Ratspace run. Tab focus also accepts its number."
 )]
 pub(crate) struct Cli {
-    /// Start Ratspace on a TTY.
+    /// Force direct TTY output even when a graphical display is set.
     #[arg(long)]
     pub tty: bool,
+    /// Run a local Wayland workspace without a host display or GPU.
+    #[arg(long, conflicts_with = "tty")]
+    pub headless: bool,
+    /// Set the virtual output size in pixels (default 1920x1080).
+    #[arg(long, requires = "headless", value_name = "WIDTHxHEIGHT")]
+    pub size: Option<crate::output::headless::VirtualSize>,
+    /// Target a named session, or name a foreground --headless workspace.
+    #[arg(
+        long,
+        short = 's',
+        global = true,
+        value_name = "NAME",
+        conflicts_with = "socket"
+    )]
+    pub session: Option<crate::session::Name>,
     /// Connect to a specific Ratspace API socket.
     #[arg(long, global = true, value_name = "PATH")]
     pub socket: Option<PathBuf>,
-    /// Print results as JSON.
+    /// Print command results or headless startup information as JSON.
     #[arg(long, global = true)]
     pub json: bool,
     #[command(subcommand)]
@@ -37,8 +55,46 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     #[command(hide = true)]
     Builtin { name: crate::components::Builtin },
-    /// Run a command in a new terminal tab. Pass argv after --.
+    #[command(hide = true)]
+    ResumeComponent { name: String },
+    #[command(hide = true)]
+    ResumePane {
+        #[arg(last = true, required = true)]
+        argv: Vec<String>,
+    },
+    #[command(hide = true)]
+    Host {
+        name: crate::session::Name,
+        size: Option<crate::output::headless::VirtualSize>,
+        #[arg(long)]
+        create: bool,
+    },
+    /// Create or resume a local desktop. Omit NAME to pick a session.
+    Open(session::Open),
+    /// View a running session without creating one.
+    Attach {
+        name: Option<crate::session::Name>,
+        /// Display the session on the current virtual console.
+        #[arg(long)]
+        tty: bool,
+    },
+    /// Switch the current window or console to another running session.
+    Switch { name: crate::session::Name },
+    /// Disconnect a viewer and leave the session running.
+    Detach { name: Option<crate::session::Name> },
+    /// Manage local persistent desktops.
+    Session {
+        #[command(subcommand)]
+        command: SessionCommand,
+    },
+    /// Run a command in a new pane. Pass argv after --.
     Run {
+        /// Group the pane with this tab, creating the tab if needed.
+        #[arg(long)]
+        tab: Option<std::num::NonZeroUsize>,
+        /// Save this command's arguments and ask before rerunning it after a restart.
+        #[arg(long)]
+        resume: bool,
         #[arg(long)]
         label: Option<String>,
         #[arg(long)]
@@ -67,6 +123,13 @@ pub(crate) enum Command {
         id: String,
         #[arg(long)]
         timeout: Option<u64>,
+    },
+    /// Move a pane or an app and its shell to a numbered tab.
+    Move {
+        /// Pane ID, command label or app ID.
+        id: String,
+        #[arg(long)]
+        tab: std::num::NonZeroUsize,
     },
     /// Close a pane by ID or label.
     Close { id: String },
@@ -131,6 +194,8 @@ pub(crate) enum Command {
     },
     /// Stream workspace events.
     Events,
+    /// Reload the running desktop's configuration without restarting programs.
+    Reload,
     /// Check that Ratspace is responding.
     Ping,
 }
@@ -174,28 +239,84 @@ impl EntityCommand {
 pub(crate) fn run(cli: Cli) -> Result<()> {
     let Cli {
         socket,
+        mut session,
         json: json_output,
         command,
         ..
     } = cli;
+    let command = command.context("API command is required")?;
+    // Clap checks conflicts within a subcommand, but global flags may be
+    // supplied on opposite sides of the command name.
+    if session.is_some() && socket.is_some() {
+        bail!("choose either --session or --socket");
+    }
+    let explicit_target = session.is_some() || socket.is_some();
     let inherited_socket = std::env::var_os("RATSPACE_SOCKET").map(PathBuf::from);
     // Pane IDs are local to the instance that spawned the shell. Discovery
     // can connect to a different instance with the same pane number.
-    let pane_context = if socket.is_none() && inherited_socket.is_some() {
+    let pane_context = if !explicit_target && inherited_socket.is_some() {
         std::env::var("RATSPACE_PANE").ok()
     } else {
         None
     };
     let mut params = json!({});
     let mut wait_timeout = None;
-    let (method, target) = match command.context("API command is required")? {
+    let (method, target) = match command {
+        Command::ResumeComponent { name } => return crate::session::resume::component(name),
+        Command::ResumePane { argv } => return crate::session::resume::confirm(argv),
+        Command::Host { name, size, create } => return crate::session::host(name, size, create),
+        Command::Open(start) => {
+            if explicit_target {
+                bail!("pass the session name directly to open");
+            }
+            return session::open(start, json_output);
+        }
+        Command::Attach { name, tty } => {
+            if explicit_target || json_output {
+                bail!("use ratspace attach [NAME] [--tty]");
+            }
+            return session::attach(name, tty);
+        }
+        Command::Switch { name } => {
+            if !explicit_target && inherited_socket.is_none() {
+                bail!("use ratspace -s CURRENT switch NAME outside a session");
+            }
+            params = json!({"name": name});
+            ("session.switch".into(), None)
+        }
+        Command::Detach { name } => {
+            if let Some(name) = name {
+                if explicit_target {
+                    bail!("choose a single session to detach");
+                }
+                session = Some(name);
+            } else if !explicit_target && inherited_socket.is_none() {
+                bail!("use ratspace detach NAME outside a session");
+            }
+            ("session.detach".into(), None)
+        }
+        Command::Session { command } => {
+            if explicit_target {
+                bail!("pass the session name directly to the session command");
+            }
+            return session::run(command, json_output);
+        }
         Command::Builtin { name } => return name.run(),
-        Command::Run { argv, label, cwd } => {
+        Command::Run {
+            tab,
+            argv,
+            label,
+            cwd,
+            resume,
+        } => {
             let cwd = cwd
                 .unwrap_or(std::env::current_dir()?)
                 .canonicalize()
                 .context("resolve command directory")?;
-            params = json!({"argv":argv,"label":label,"cwd":cwd});
+            params = json!({"argv":argv,"label":label,"cwd":cwd,"resume":resume});
+            if let Some(tab) = tab {
+                params["tab"] = json!(tab);
+            }
             ("pane.run".into(), None)
         }
         Command::Capture { pane } => ("pane.capture".into(), Some(pane)),
@@ -211,6 +332,18 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         Command::Wait { id, timeout } => {
             wait_timeout = timeout;
             ("pane.wait".into(), Some(id))
+        }
+        Command::Move { id, tab } => {
+            params["tab"] = json!(tab);
+            let method = if id
+                .strip_prefix("app-")
+                .is_some_and(|n| n.parse::<u64>().is_ok())
+            {
+                "app.move"
+            } else {
+                "pane.move"
+            };
+            (method.into(), Some(id))
         }
         Command::Close { id } => ("pane.close".into(), Some(id)),
         Command::Mode { mode, fit } => {
@@ -302,13 +435,21 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         Command::Api {
             command: ApiCommand::List,
         } => ("api.list".into(), None),
+        Command::Reload => ("config.reload".into(), None),
         Command::Ping => ("ping".into(), None),
         Command::Events => ("events.subscribe".into(), None),
     };
-    let stream = match socket.or(inherited_socket) {
-        Some(path) => UnixStream::connect(&path)
-            .with_context(|| format!("connect to Ratspace at {}", path.display()))?,
-        None => discover_socket()?,
+    let stream = match session {
+        Some(name) => {
+            let info = session::existing(&name)?;
+            UnixStream::connect(&info.socket)
+                .with_context(|| format!("connect to session '{name}'"))?
+        }
+        None => match socket.or(inherited_socket) {
+            Some(path) => UnixStream::connect(&path)
+                .with_context(|| format!("connect to Ratspace at {}", path.display()))?,
+            None => discover_socket()?,
+        },
     };
     if let Some(id) = target {
         params["id"] = Value::String(id);
@@ -333,6 +474,10 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     }
     if !json_output {
         match method.as_str() {
+            "config.reload" => {
+                println!("Config reloaded");
+                return Ok(());
+            }
             "pane.capture" => {
                 println!("{}", result["text"].as_str().unwrap_or_default());
                 return Ok(());
@@ -341,7 +486,10 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
                 println!("{}", result["id"].as_str().unwrap_or_default());
                 return Ok(());
             }
-            "pane.send" | "pane.close" | "workspace.mode" => return Ok(()),
+            "app.move" | "pane.move" | "pane.send" | "pane.close" | "workspace.mode"
+            | "session.detach" | "session.switch" => {
+                return Ok(());
+            }
             _ => {}
         }
     }
@@ -442,8 +590,11 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
 }
 
 fn discover_socket() -> Result<UnixStream> {
-    let root = super::runtime_dir();
-    let mut socket = None;
+    let root = crate::runtime::root();
+    let mut paths = crate::session::list()?
+        .into_iter()
+        .map(|s| s.socket)
+        .collect::<Vec<_>>();
     for entry in std::fs::read_dir(&root).with_context(|| format!("read {}", root.display()))? {
         let Ok(entry) = entry else { continue };
         if !entry.file_name().to_string_lossy().starts_with("ratspace-") {
@@ -458,13 +609,31 @@ fn discover_socket() -> Result<UnixStream> {
         {
             continue;
         }
-        let path = entry.path().join("api.sock");
+        paths.push(entry.path().join("api.sock"));
+    }
+    let mut socket = None;
+    for path in paths {
         if let Ok(stream) = UnixStream::connect(&path) {
             if socket.is_some() {
-                bail!("multiple Ratspace instances found; set RATSPACE_SOCKET or use --socket");
+                bail!("multiple Ratspace instances found; use --session NAME or --socket PATH");
             }
             socket = Some(stream);
         }
     }
     socket.context("no running Ratspace found; set RATSPACE_SOCKET or use --socket")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn virtual_size_only_applies_to_headless_output() {
+        let options =
+            Cli::try_parse_from(["ratspace", "--headless", "--size", "1280x720", "--json"])
+                .unwrap();
+        assert!(options.headless && options.json);
+        assert_eq!(options.size.unwrap().width, 1280);
+        assert!(Cli::try_parse_from(["ratspace", "--size", "1280x720"]).is_err());
+        assert!(Cli::try_parse_from(["ratspace", "--tty", "--headless"]).is_err());
+    }
 }

@@ -118,7 +118,7 @@ impl Drop for Worker {
     }
 }
 
-fn read_client(mut reader: UnixStream) -> io::Result<String> {
+pub(super) fn read_client(mut reader: UnixStream) -> io::Result<String> {
     let deadline = Instant::now() + TIMEOUT;
     let mut bytes = Vec::new();
     let mut buf = [0; 8192];
@@ -136,7 +136,7 @@ fn read_client(mut reader: UnixStream) -> io::Result<String> {
     String::from_utf8(bytes).map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-fn write_client(fd: OwnedFd, mut data: &[u8]) -> io::Result<()> {
+pub(super) fn write_client(fd: OwnedFd, mut data: &[u8]) -> io::Result<()> {
     fcntl_setfl(&fd, fcntl_getfl(&fd)? | OFlags::NONBLOCK)?;
     let mut file = File::from(fd);
     let deadline = Instant::now() + TIMEOUT;

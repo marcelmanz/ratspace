@@ -11,7 +11,7 @@
   font-family: var(--mono); user-select: none;
   box-shadow: 0 18px 56px #02081860;
 }
-.deck-sky, .workspace, .cables, .window-switch, .window-switch svg {
+.deck-sky, .workspace, .cables, .window-switch {
   position: absolute; inset: 0; width: 100%; height: 100%;
 }
 .deck-sky, .cables { pointer-events: none }
@@ -65,21 +65,37 @@
 .prompt { display: flex; gap: .58em }
 .prompt span { display: inline-block; overflow: hidden }
 
+/* The console owns the whole display until Ratspace starts. */
+.tty, .desktop[data-stage=tty] > :not(.tty) { display: none }
+.desktop[data-stage=tty] .tty {
+  display: block; position: absolute; inset: 0; padding: 3.2%;
+  background: #050608; color: #d7d9de; font-size: max(12px, 3cqw); line-height: 1.3;
+}
+.tty .login { margin-top: 1.3em }
+.tty span { display: inline-block; overflow: hidden; vertical-align: top }
+.tty .login span { --length: 5ch; animation: type .3s steps(5) .16s both }
+.tty .password { animation: reveal 1ms .56s backwards }
+.tty .launch { animation: reveal 1ms .95s backwards }
+.tty .launch span { --length: 8ch; animation: type .48s steps(8) 1.06s both }
+.tty .login::after, .tty .launch::after { content: '_'; font-weight: bold }
+.tty .login::after { animation: reveal 1ms .56s reverse forwards }
+.desktop[data-stage=terminal] :is(.workspace:not([inert]), .deck-bar) { animation: reveal .22s }
+
 /* A new pane splits the running terminal before the Space camera pulls back. */
 .desktop[data-stage=waiting] .pane { display: none }
-.desktop:is([data-stage=terminal], [data-stage=split]) .pane { --y: 0%; --h: 93%; border-radius: 0 }
-.desktop:is([data-stage=terminal], [data-stage=split]) .server { --x: 0%; --w: 50% }
+.desktop:is([data-stage=terminal], [data-stage=split], [data-stage=browser]) .pane { --y: 0%; --h: 93%; border-radius: 0 }
+.desktop:is([data-stage=terminal], [data-stage=split], [data-stage=browser]) .server { --x: 0%; --w: 50% }
 .desktop[data-stage=terminal] .server { --w: 100%; font-size: 3cqw }
-.desktop:is([data-stage=terminal], [data-stage=split]) .server .caret,
+.desktop:is([data-stage=terminal], [data-stage=split], [data-stage=browser]) .server .caret,
 .desktop[data-stage=terminal] .single-log { display: block }
-.desktop[data-stage=split] .client { --x: 50%; --w: 50% }
+.desktop:is([data-stage=split], [data-stage=browser]) .client { --x: 50%; --w: 50% }
 .desktop[data-stage=terminal] .client { --x: 100%; opacity: 0 }
 .desktop[data-stage=terminal] .server .prompt span { --length: 11ch; animation: type .66s steps(11) .08s both }
 .desktop[data-stage=terminal] .output { animation: reveal .2s .9s backwards }
 .desktop[data-stage=split] .client .prompt span { --length: 22ch; animation: type 1s steps(22) .52s both }
 @keyframes type { from { max-width: 0 } to { max-width: var(--length) } }
-.desktop:is([data-stage=space], [data-stage=browser]) .server { --x: 6%; --y: 12% }
-.desktop:is([data-stage=space], [data-stage=browser]) .client { --x: 52%; --y: 48% }
+.desktop[data-stage=space] .server { --x: 4%; --y: 10% }
+.desktop[data-stage=space] .client { --x: 55%; --y: 50% }
 .desktop[data-stage=explore] .explorer { --x: 23%; --y: 49% }
 .desktop[data-stage=preview] .explorer { --x: 6%; --y: 52% }
 .desktop[data-stage=preview] .reader { --x: 50%; --y: 38% }
@@ -89,7 +105,17 @@
 .client.show-app .strip { opacity: 0 }
 .client:not(.show-app) .window-switch { top: auto; bottom: 6%; left: 6%; width: auto; height: auto }
 .client.can-toggle:not(.show-app) .window-switch { pointer-events: auto; opacity: 1; color: var(--gold) }
-.client:not(.show-app) .window-switch svg { display: none }
+.client:not(.show-app) .window-switch > * { display: none }
+button.window-switch { display: flex; flex-direction: column; overflow: hidden }
+.client.show-app button.window-switch { background: #111933 }
+.window-switch svg { flex: none; width: 100% }
+.orbit-story {
+  padding: 5% 8%; text-align: left; white-space: normal;
+  font: 2.45cqw/1.45 "Space Grotesk", sans-serif; color: #c4cce1;
+}
+.orbit-story small { color: #ffcb92; font: 1.65cqw var(--mono); letter-spacing: .13em }
+.orbit-story strong { display: block; font-size: 1.9em; margin-bottom: .14em }
+.desktop .orbit-story strong { color: #fff2cd }
 .client:not(.show-app) .window-switch::after { content: 'Show Firefox ↗' }
 
 /* The second tab follows the edit that triggers the live preview in Orbit. */
@@ -148,7 +174,8 @@
 .demo-controls button { white-space: nowrap; padding: 8px 4px; font-weight: 600 }
 .demo-controls .demo-action { color: #a2ceff }
 .demo-controls .demo-action:hover { color: var(--gold) }
-.demo[data-paused] :is(.output, .prompt span, .agent .body > *) { animation-play-state: paused }
+.demo[data-paused] :is(.output, .prompt span, .agent .body > *, .tty *),
+.demo[data-paused] .tty .login::after { animation-play-state: paused }
 @media (max-width: 630px) {
   .desktop { aspect-ratio: 1.28 }
   .desktop .pane { font-size: 2.42cqw }
@@ -161,6 +188,6 @@
 }
 @media (max-width: 360px) {
   /* Center the instructions in the space beside the astronaut. */
-  .demo-hint { padding-inline-start: 36px }
+  .demo-hint { padding-inline-start: 36px; min-height: 3.2em; align-content: end }
 }
 @media (scripting: none) { .desktop, .demo-controls, .demo-hint { display: none } }

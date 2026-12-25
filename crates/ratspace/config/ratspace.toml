@@ -11,9 +11,16 @@ repeat_rate = 80
 cursor_size = 32
 touchpad_acceleration = 0.3 # from -1.0 to 1.0
 mouse_acceleration = 0.0
+touchpad_scroll_speed = 1.5
 
 [env]
 TERM = "xterm-256color"
+XDG_SESSION_TYPE = "wayland"
+ELECTRON_OZONE_PLATFORM_HINT = "wayland"
+
+# [window_groups]
+# firefox = 2
+# discord = 3
 
 [bar]
 command = ["i3status"]
@@ -28,9 +35,10 @@ keys = [
 ]
 
 [bindings.multiplexer]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "Shift", action = "ShowBar" },
+  { key = "d", action = "Detach" },
   { key = "n", action = "NewPane" },
   { key = "c", action = "ToggleComponent", component = "picker" },
   { key = "e", action = "ToggleComponent", component = "explorer" },
@@ -65,10 +73,19 @@ keys = [
   { key = "7", action = "Tab7" },
   { key = "8", action = "Tab8" },
   { key = "9", action = "Tab9" },
+  { key = "1", with = "shift", action = "MovePaneToTab1" },
+  { key = "2", with = "shift", action = "MovePaneToTab2" },
+  { key = "3", with = "shift", action = "MovePaneToTab3" },
+  { key = "4", with = "shift", action = "MovePaneToTab4" },
+  { key = "5", with = "shift", action = "MovePaneToTab5" },
+  { key = "6", with = "shift", action = "MovePaneToTab6" },
+  { key = "7", with = "shift", action = "MovePaneToTab7" },
+  { key = "8", with = "shift", action = "MovePaneToTab8" },
+  { key = "9", with = "shift", action = "MovePaneToTab9" },
 ]
 
 [bindings.space]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "0", with = "ctrl", action = "ResetView" },
   { key = "f", action = "ToggleFullscreen" },
@@ -86,7 +103,7 @@ keys = [
 
 # In resize and move modes these keys also work after you release the leader.
 [bindings.resize]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "Escape", action = "ExitResize" },
   { key = "Enter", action = "ExitResize" },
@@ -101,7 +118,7 @@ keys = [
 ]
 
 [bindings.move]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "Escape", action = "ExitMove" },
   { key = "Enter", action = "ExitMove" },
@@ -114,6 +131,20 @@ keys = [
   { key = "Up", action = "MoveUp" },
   { key = "Down", action = "MoveDown" },
 ]
+
+[compositor.animations]
+enabled = true
+# Durations in milliseconds. Use 0 to skip a transition.
+pane_ms = 220
+tab_ms = 220
+window_ms = 200
+space_ms = 260
+camera_ms = 320
+open_ms = 240
+close_ms = 200
+transfer_ms = 260
+bar_in_ms = 180
+bar_out_ms = 200
 
 [compositor.style]
 border = "rounded" # none, plain, rounded, double, or thick

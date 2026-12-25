@@ -5,8 +5,6 @@ use crossterm::event::Event;
 use ratatui::buffer::Buffer;
 use ratspace_component::protocol::{self, Request};
 use std::{
-    collections::HashMap,
-    ffi::OsStr,
     io::{BufReader, BufWriter, Write},
     path::Path,
     process::{Child, Command, Stdio},
@@ -15,13 +13,14 @@ use std::{
     time::Instant,
 };
 
-use super::PaneId;
+use super::{PaneHost, PaneId};
 use crate::terminal::{pty::OutputPoll, status::Statuses};
 
 const FRAME_QUEUE: usize = 2;
 
 pub(super) struct Component {
     pub name: String,
+    pub file: Option<String>,
 
     pub scope: ratspace_component::workspace::Scope,
     focused: bool,
@@ -33,26 +32,46 @@ pub(super) struct Component {
     pub size: (u16, u16),
     sent_size: Option<(u16, u16)>,
     next_tick: Instant,
+    drain_pending: bool,
 }
 
 impl Component {
     pub fn spawn(
         launch: crate::components::Launch<'_>,
         cwd: &Path,
-        display: &OsStr,
-        env: &HashMap<String, String>,
+        host: &PaneHost,
         id: PaneId,
         source: Option<PaneId>,
     ) -> Result<Self> {
-        let crate::components::Launch { name, scope, file } = launch;
-        let mut command = if crate::components::Builtin::recognizes(name) {
-            let mut cmd = Command::new(std::env::current_exe()?);
-            cmd.args(["builtin", name]);
+        let crate::components::Launch {
+            name,
+            scope,
+            file,
+            confirm,
+        } = launch;
+        let mut command = if confirm || crate::components::Builtin::recognizes(name) {
+            // Use the host's running image. Its installation path can be
+            // replaced or removed while a named desktop stays alive.
+            let mut cmd = Command::new("/proc/self/exe");
+            cmd.args([
+                if confirm {
+                    "resume-component"
+                } else {
+                    "builtin"
+                },
+                name,
+            ]);
             cmd
         } else {
             Command::new(name)
         };
-        command.envs(env).env_remove("RATSPACE_PREVIEW_FILE");
+        command
+            .envs(&host.environment)
+            .env_remove("RATSPACE_PREVIEW_FILE");
+        command.env_remove("WAYLAND_SOCKET");
+        if host.headless {
+            command.env_remove("DISPLAY");
+        }
         if let Some(file) = file {
             command.env("RATSPACE_PREVIEW_FILE", file);
         }
@@ -62,7 +81,7 @@ impl Component {
         }
         let mut child = command
             .current_dir(cwd)
-            .env("WAYLAND_DISPLAY", display)
+            .env("WAYLAND_DISPLAY", &host.display)
             .env("RATSPACE_COMPONENT_PROTOCOL", protocol::VERSION)
             .env("RATSPACE_PANE", id.external())
             .env(
@@ -79,9 +98,10 @@ impl Component {
         let mut stdin = BufWriter::new(child.stdin.take().unwrap());
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let (input, requests) = mpsc::sync_channel(128);
-        let (frames, output) = mpsc::sync_channel(FRAME_QUEUE);
+        let (frames, output) = host.output_channel(FRAME_QUEUE);
         let component = Self {
             name: name.to_owned(),
+            file: file.map(str::to_owned),
             scope,
             focused: false,
             child,
@@ -91,6 +111,7 @@ impl Component {
             statuses: Statuses::default(),
             size: (1, 1),
             sent_size: None,
+            drain_pending: false,
             next_tick: Instant::now() + protocol::TICK_INTERVAL,
         };
         thread::Builder::new()
@@ -155,6 +176,16 @@ impl Component {
         }
     }
 
+    pub fn next_poll(&self, focused: bool) -> Instant {
+        if self.drain_pending {
+            return Instant::now();
+        }
+        if self.sent_size != Some(self.size) || focused != self.focused {
+            return Instant::now() + std::time::Duration::from_millis(10);
+        }
+        self.next_tick
+    }
+
     pub fn poll(&mut self, visible: bool, focused: bool) -> OutputPoll {
         if self.sent_size != Some(self.size) {
             self.resize(self.size.0, self.size.1);
@@ -174,6 +205,7 @@ impl Component {
             self.next_tick = Instant::now() + protocol::TICK_INTERVAL;
         }
         // Drain one queueful per poll. Apply all deltas in order but redraw only once.
+        self.drain_pending = false;
         let mut output = OutputPoll::Empty;
         for _ in 0..FRAME_QUEUE {
             match self.output.try_recv() {
@@ -186,10 +218,13 @@ impl Component {
                         output = OutputPoll::Redraw;
                     }
                 }
-                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Empty) => return output,
                 Err(TryRecvError::Disconnected) => return OutputPoll::Closed,
             }
         }
+        // A final frame and EOF can share one wakeup. Check the queue again
+        // after yielding to other panes, even if this batch had an old size.
+        self.drain_pending = true;
         output
     }
 }
