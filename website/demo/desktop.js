@@ -42,6 +42,10 @@
   let activeTab = 0
   let overview = false
 
+  function costs(price, input, output) {
+    return `<strong>Codex</strong><div class="cost" style="--value:${100 * output / (input + output)}%">≈ $${price}</div>Input   ${input} tokens\nOutput  ${output} tokens`
+  }
+
   function showBrowser(show) {
     client.classList.toggle('show-app', show)
     const button = client.querySelector('button')
