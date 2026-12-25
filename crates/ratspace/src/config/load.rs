@@ -75,6 +75,10 @@ impl Config {
                 "pointer.{name} must be between -1.0 and 1.0"
             );
         }
+        anyhow::ensure!(
+            (0.1..=10.0).contains(&self.pointer.touchpad_scroll_speed),
+            "pointer.touchpad_scroll_speed must be between 0.1 and 10.0"
+        );
         if let Some(size) = self.pointer.cursor_size {
             anyhow::ensure!(
                 (8..=256).contains(&size),

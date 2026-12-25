@@ -72,6 +72,9 @@ keep running. If a setting is invalid, Ratspace reports the error and keeps the
 previous settings. Changes to `[env]` apply to new panes. On a TTY, the viewer
 also reloads its local `[pointer]` settings.
 
+Set `touchpad_scroll_speed` under `[pointer]` to adjust two-finger scrolling in
+terminals, components, apps and Space. The default is `1.5`. Try `2.0` for faster scrolling.
+
 ### Key bindings
 
 Hold <kbd>Leader</kbd> and press a key.

@@ -11,6 +11,7 @@ repeat_rate = 80
 cursor_size = 32
 touchpad_acceleration = 0.3 # from -1.0 to 1.0
 mouse_acceleration = 0.0
+touchpad_scroll_speed = 1.5
 
 [env]
 TERM = "xterm-256color"

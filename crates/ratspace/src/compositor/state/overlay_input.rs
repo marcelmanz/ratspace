@@ -1,11 +1,8 @@
 //! Pointer input for the leader overlay and external layer surfaces.
 
-use smithay::{
-    backend::input::{
-        Axis, ButtonState, Event, InputBackend, InputEvent, MouseButton, PointerAxisEvent,
-        PointerButtonEvent,
-    },
-    input::pointer::AxisFrame,
+use smithay::backend::input::{
+    Axis, ButtonState, Event, InputBackend, InputEvent, MouseButton, PointerAxisEvent,
+    PointerButtonEvent,
 };
 
 use super::State;
@@ -191,25 +188,7 @@ impl State {
                     return Some(InputEvent::PointerAxis { event });
                 }
                 self.send_pointer_motion(point.into(), Event::time(&event) as u32);
-                let mut frame = AxisFrame::new(Event::time(&event) as u32).source(event.source());
-                for axis in [Axis::Horizontal, Axis::Vertical] {
-                    if let Some(value) = event.amount(axis) {
-                        if value == 0.0
-                            && event.source() == smithay::backend::input::AxisSource::Finger
-                        {
-                            frame = frame.stop(axis);
-                        } else if value != 0.0 {
-                            frame = frame.value(axis, value);
-                        }
-                    }
-                    if let Some(value) = event.amount_v120(axis) {
-                        frame = frame.v120(axis, value as i32);
-                    }
-                    frame = frame.relative_direction(axis, event.relative_direction(axis));
-                }
-                let pointer = self.seat.get_pointer().expect("pointer was created");
-                pointer.axis(self, frame);
-                pointer.frame(self);
+                self.forward_scroll::<I>(&event);
                 None
             }
             event => Some(event),

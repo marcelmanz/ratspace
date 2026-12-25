@@ -63,6 +63,8 @@ impl State {
         }
         self.host.environment = config.env;
         self.bindings = bindings;
+        self.touchpad_scroll_speed = config.pointer.touchpad_scroll_speed;
+        self.terminal_scroll = Default::default();
         self.shell_key_repeat = None;
         self.pane_repeat = None;
         self.keyboard_repeat_delay =

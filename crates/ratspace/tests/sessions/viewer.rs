@@ -591,3 +591,47 @@ fn tty_viewer_gets_pointer_reload_only_after_valid_settings() {
     peer.send(json!("Ready"));
     assert!(peer.receive().0["Frame"].is_object());
 }
+
+#[test]
+fn touchpad_scroll_moves_individual_rows_and_reloads_without_changing_wheel_steps() {
+    let home = Home::new();
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    home.run(&[
+        "-s",
+        "work",
+        "send",
+        "-b",
+        "pane-1",
+        "--submit",
+        "seq 1 100",
+    ]);
+    let first = || {
+        let capture = home.run(&["-s", "work", "capture", "-b", "pane-1"]);
+        capture["text"]
+            .as_str()
+            .unwrap()
+            .lines()
+            .next()
+            .and_then(|line| line.trim().parse::<i32>().ok())
+            .unwrap_or_default()
+    };
+    until(|| first() > 50);
+    let initial = first();
+    peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.5,0.5]}}}));
+    let scroll = |source: &str, pixels: Option<f64>, ticks: Option<f64>| {
+        peer.send(json!({"Pointer":{"Scroll":{"time":2,"data":{
+            "source":source,"amount":[pixels,null],"v120":[ticks,null],"inverted":[false,false]
+        }}}}));
+    };
+    scroll("Finger", Some(-3.0), None);
+    scroll("Finger", Some(-3.0), None);
+    until(|| first() == initial - 1);
+    home.config("pointer.touchpad_scroll_speed = 0.0");
+    home.fails(&["-s", "work", "reload"]);
+    home.config("pointer.touchpad_scroll_speed = 2.0");
+    home.run(&["-s", "work", "reload"]);
+    scroll("Continuous", Some(-8.0), None);
+    until(|| first() == initial - 3);
+    scroll("Wheel", None, Some(-120.0));
+    until(|| first() == initial - 6);
+}

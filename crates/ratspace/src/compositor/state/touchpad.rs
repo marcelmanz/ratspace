@@ -1,7 +1,10 @@
-//! Recognize horizontal two-finger scroll gestures for workspace navigation.
+//! Continuous scroll speed and horizontal two-finger gestures.
 
 use super::{State, space::Target};
-use smithay::backend::input::AxisSource;
+use smithay::{
+    backend::input::{Axis, AxisSource, Event, InputBackend, PointerAxisEvent},
+    input::pointer::AxisFrame,
+};
 use std::time::{Duration, Instant};
 
 #[derive(Default)]
@@ -13,7 +16,39 @@ pub(super) struct TabSwipe {
     fired: bool,
 }
 
+pub(super) fn continuous(source: AxisSource) -> bool {
+    matches!(source, AxisSource::Finger | AxisSource::Continuous)
+}
+
 impl State {
+    /// Apply the speed exactly once, on the host. Keep wheel ticks, gesture
+    /// thresholds, relative direction and finger-stop events in native units.
+    pub(super) fn forward_scroll<I: InputBackend>(&mut self, event: &impl PointerAxisEvent<I>) {
+        let source = event.source();
+        let scale = if continuous(source) {
+            self.touchpad_scroll_speed
+        } else {
+            1.0
+        };
+        let mut frame = AxisFrame::new(Event::time(event) as u32).source(source);
+        for axis in [Axis::Horizontal, Axis::Vertical] {
+            if let Some(value) = event.amount(axis) {
+                if value == 0.0 && source == AxisSource::Finger {
+                    frame = frame.stop(axis);
+                } else if value != 0.0 {
+                    frame = frame.value(axis, value * scale);
+                }
+            }
+            if let Some(steps) = event.amount_v120(axis) {
+                frame = frame.v120(axis, steps as i32);
+            }
+            frame = frame.relative_direction(axis, event.relative_direction(axis));
+        }
+        let pointer = self.seat.get_pointer().expect("pointer was created");
+        pointer.axis(self, frame);
+        pointer.frame(self);
+    }
+
     /// Consume a horizontal touchpad swipe once it is distinct from vertical scrolling.
     pub(super) fn handle_tab_swipe(
         &mut self,
@@ -22,7 +57,7 @@ impl State {
         vertical: Option<f64>,
         eligible: bool,
     ) -> bool {
-        if !matches!(source, AxisSource::Finger | AxisSource::Continuous) {
+        if !continuous(source) {
             self.tab_swipe = TabSwipe::default();
             return false;
         }
@@ -34,7 +69,10 @@ impl State {
         {
             self.tab_swipe = TabSwipe::default();
         }
-        if horizontal == Some(0.0) && vertical.unwrap_or(0.0) == 0.0 {
+        if source == AxisSource::Finger && vertical == Some(0.0) {
+            self.terminal_scroll = Default::default();
+        }
+        if horizontal.unwrap_or(0.0) == 0.0 && vertical.unwrap_or(0.0) == 0.0 {
             self.tab_swipe = TabSwipe::default();
             return false;
         }

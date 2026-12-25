@@ -87,6 +87,8 @@ pub(crate) struct PointerConfig {
     /// Libinput acceleration in the range -1.0 to 1.0.
     pub(crate) touchpad_acceleration: f64,
     pub(crate) mouse_acceleration: f64,
+    /// Multiplier for continuous scrolling, independent of cursor acceleration.
+    pub(crate) touchpad_scroll_speed: f64,
 }
 
 impl Default for PointerConfig {
@@ -96,6 +98,7 @@ impl Default for PointerConfig {
             cursor_size: None,
             touchpad_acceleration: 0.3,
             mouse_acceleration: 0.0,
+            touchpad_scroll_speed: 1.5,
         }
     }
 }

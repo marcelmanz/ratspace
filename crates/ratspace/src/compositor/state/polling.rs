@@ -77,6 +77,8 @@ impl State {
                 .terminal_renderer
                 .as_mut()
                 .is_some_and(|renderer| renderer.transfers.frame_due(now));
+        // A single libinput dispatch can deliver a burst of fractional scroll events.
+        changed |= std::mem::take(&mut self.scroll_dirty);
         let mut layout_changed = false;
         let mut pane_ids: Vec<_> = self
             .multiplexer
