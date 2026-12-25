@@ -5,6 +5,7 @@ use smithay::{
     backend::{
         allocator::{
             Fourcc,
+            dmabuf::Dmabuf,
             gbm::{GbmAllocator, GbmBufferFlags, GbmDevice},
         },
         drm::{
@@ -16,7 +17,7 @@ use smithay::{
         egl::{EGLContext, EGLDisplay},
         libinput::{LibinputInputBackend, LibinputSessionInterface},
         renderer::{
-            ImportEgl, ImportMemWl,
+            ImportDma, ImportEgl, ImportMemWl,
             element::{
                 Kind,
                 memory::MemoryRenderBufferRenderElement,
@@ -36,6 +37,7 @@ use smithay::{
         rustix::fs::OFlags,
     },
     utils::{DeviceFd, Transform},
+    wayland::dmabuf::{DmabufFeedbackBuilder, DmabufState},
 };
 
 use super::cursor::Cursors;
@@ -134,6 +136,22 @@ impl TtyOutput {
             .context("create GLES renderer for TTY output")?;
         let _ = renderer.bind_wl_display(state.display_handle());
         state.update_shm_formats(renderer.shm_formats());
+        let dmabuf_formats: Vec<_> = renderer.dmabuf_formats().into_iter().collect();
+        let default_feedback = node
+            .node_with_type(NodeType::Render)
+            .and_then(|node| node.ok())
+            .and_then(|node| {
+                DmabufFeedbackBuilder::new(node.dev_id(), dmabuf_formats.clone())
+                    .build()
+                    .ok()
+            });
+        let mut dmabuf_state = DmabufState::new();
+        if let Some(feedback) = default_feedback {
+            dmabuf_state
+                .create_global_with_default_feedback::<State>(state.display_handle(), &feedback);
+        } else {
+            dmabuf_state.create_global::<State>(state.display_handle(), dmabuf_formats);
+        }
         let render_formats = renderer
             .egl_context()
             .dmabuf_render_formats()
@@ -182,6 +200,17 @@ impl TtyOutput {
             needs_redraw: false,
             redraw_scheduled: false,
         }));
+        let dmabuf_backend = Rc::clone(&backend);
+        state.install_dmabuf_support(
+            dmabuf_state,
+            Rc::new(move |dmabuf: &Dmabuf| {
+                dmabuf_backend
+                    .borrow_mut()
+                    .renderer
+                    .import_dmabuf(dmabuf, None)
+                    .is_ok()
+            }),
+        );
         let loop_handle = event_loop.handle();
 
         let redraw_backend = Rc::clone(&backend);
