@@ -14,6 +14,8 @@ use std::{
     time::Duration,
 };
 
+const SUPER_L: u32 = 133;
+
 struct Viewer(UnixStream);
 
 impl Viewer {
@@ -124,7 +126,7 @@ fn single_viewer_backpressure_resize_and_detach() {
         json!({"detached":false})
     );
     let second = Viewer::attach(&info);
-    second.key(64, true); // default leader
+    second.key(SUPER_L, true); // default leader
     second.key(40, true); // D
     until(|| inspect()["attached"] == false);
     let third = Viewer::attach(&info);
@@ -196,7 +198,7 @@ fn empty_session_can_detach_and_restart_from_the_splash() {
     let snapshot = || home.run(&["-s", "work", "workspace", "snapshot"]);
     until(|| snapshot()["mode"] == "splash");
     let viewer = Viewer::attach(&info);
-    viewer.key(64, true);
+    viewer.key(SUPER_L, true);
     viewer.key(40, true);
     until(|| snapshot()["output"]["attached"] == false);
     let next = Viewer::attach(&info);
@@ -372,9 +374,9 @@ fn restored_viewer_keeps_moved_floating_pane_and_layout() {
         peer.key(key, false);
     };
     let leader = |key| {
-        peer.key(64, true);
+        peer.key(SUPER_L, true);
         tap(key);
-        peer.key(64, false);
+        peer.key(SUPER_L, false);
     };
     leader(57); // N
     let snapshot = || home.run(&["workspace", "snapshot"]);
@@ -447,10 +449,10 @@ fn disconnected_viewer_does_not_leave_the_desktop_in_resize_mode() {
     let home = Home::new();
     let info = home.run(&["open", "work"]);
     let peer = Viewer::attach(&info);
-    peer.key(64, true);
+    peer.key(SUPER_L, true);
     peer.key(27, true); // R
     peer.key(27, false);
-    peer.key(64, false);
+    peer.key(SUPER_L, false);
     until(|| home.run(&["pane", "list"])[0]["focused"] == false);
     drop(peer);
     until(|| home.run(&["session", "inspect", "work"])["attached"] == false);
@@ -470,12 +472,12 @@ fn restored_space_keeps_the_grid_after_a_global_font_change() {
         (v["cols"].as_u64().unwrap(), v["rows"].as_u64().unwrap())
     };
     let initial = dimensions();
-    peer.key(64, true);
+    peer.key(SUPER_L, true);
     peer.key(50, true); // Shift
     peer.key(21, true); // =
     peer.key(21, false);
     peer.key(50, false);
-    peer.key(64, false);
+    peer.key(SUPER_L, false);
     until(|| dimensions() != initial);
     let changed = dimensions();
     let panes = || home.run(&["pane", "list"]);
@@ -500,7 +502,7 @@ fn reload_updates_shortcuts_and_replaces_the_attached_bar_safely() {
     let config = format!(
         r#"
         [bindings.multiplexer]
-        leader = "super"
+        leader = "alt"
         keys = [{{ key = "t", action = "NewTab" }}]
         [bar]
         command = ["sh", "-c", "echo $$ >> {}; exec sleep 60"]
@@ -516,10 +518,10 @@ fn reload_updates_shortcuts_and_replaces_the_attached_bar_safely() {
     home.config("bar.command = ['/missing/ratspace-test-command']");
     home.fails(&["-s", "work", "reload"]);
     assert!(process.exists());
-    peer.key(133, true); // Super
+    peer.key(64, true); // Custom Alt leader
     peer.key(28, true); // t
     peer.key(28, false);
-    peer.key(133, false);
+    peer.key(64, false);
     until(|| {
         home.run(&["-s", "work", "tab", "list"])
             .as_array()

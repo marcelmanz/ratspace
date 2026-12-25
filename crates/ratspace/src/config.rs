@@ -133,7 +133,7 @@ pub(crate) struct LeaderBindings {
 impl Default for LeaderBindings {
     fn default() -> Self {
         Self {
-            leader: "alt".to_owned(),
+            leader: "super".to_owned(),
             keys: Vec::new(),
         }
     }

@@ -450,7 +450,7 @@ mod tests {
                     .chain(&mux.keys)
                     .filter(|binding| {
                         binding.key == KeyCode::Char(key)
-                            && binding.modifiers == (KeyModifiers::ALT | extra)
+                            && binding.modifiers == (KeyModifiers::SUPER | extra)
                     })
                     .map(|binding| binding.action)
                     .collect::<Vec<_>>()
@@ -465,14 +465,16 @@ mod tests {
     fn default_binding_lists_resolve_without_duplicates() {
         let config: Config = toml::from_str(include_str!("../../config/ratspace.toml")).unwrap();
         let bindings = config.bindings;
+        let fallback = crate::config::LeaderBindings::default();
         for section in [
+            &fallback,
             &bindings.multiplexer,
             &bindings.space,
             &bindings.resize,
             &bindings.movement,
         ] {
             let resolved = ModeBindings::resolve(section).unwrap();
-            assert_eq!(resolved.leader, KeyModifiers::ALT);
+            assert_eq!(resolved.leader, KeyModifiers::SUPER);
         }
         let terminal = super::terminal_bindings(bindings.terminal.as_ref()).unwrap();
         let defaults = super::terminal_bindings(None).unwrap();

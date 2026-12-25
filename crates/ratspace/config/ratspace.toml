@@ -29,7 +29,7 @@ keys = [
 ]
 
 [bindings.multiplexer]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "Shift", action = "ShowBar" },
   { key = "d", action = "Detach" },
@@ -70,7 +70,7 @@ keys = [
 ]
 
 [bindings.space]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "0", with = "ctrl", action = "ResetView" },
   { key = "f", action = "ToggleFullscreen" },
@@ -88,7 +88,7 @@ keys = [
 
 # In resize and move modes these keys also work after you release the leader.
 [bindings.resize]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "Escape", action = "ExitResize" },
   { key = "Enter", action = "ExitResize" },
@@ -103,7 +103,7 @@ keys = [
 ]
 
 [bindings.move]
-leader = "alt"
+leader = "super"
 keys = [
   { key = "Escape", action = "ExitMove" },
   { key = "Enter", action = "ExitMove" },

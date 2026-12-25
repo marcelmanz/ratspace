@@ -131,7 +131,7 @@ mod tests {
                 [compositor.animations]
                 pane_ms = 115
                 [bindings.multiplexer]
-                leader = "super"
+                leader = "alt"
                 [bindings.space]
                 keys = []
             "#,
@@ -143,7 +143,8 @@ mod tests {
         assert!(animations.enabled);
         assert_eq!(animations.pane.as_millis(), 115);
         assert_eq!(animations.tab, defaults.compositor.animations.tab);
-        assert_eq!(config.bindings.multiplexer.leader, "super");
+        assert_eq!(config.bindings.multiplexer.leader, "alt");
+        assert_eq!(config.bindings.space.leader, "super");
         assert_eq!(
             config.bindings.multiplexer.keys.len(),
             defaults.bindings.multiplexer.keys.len()
