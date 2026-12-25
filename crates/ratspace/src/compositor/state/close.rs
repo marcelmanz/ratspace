@@ -157,6 +157,7 @@ impl State {
         if !self.detached()
             && self.space.visible
             && self.space.transition.is_none()
+            && !self.animations.close.is_zero()
             && self.space_terminal_visible(id)
             && let Some(item) = self.space.item(&target)
             && let Some(pane) = self.multiplexer.as_ref().and_then(|mux| mux.pane(id))
@@ -164,6 +165,7 @@ impl State {
                 pane,
                 self.space.geometry(item),
                 self.pane_style,
+                self.animations.close,
             )
         {
             self.space.exits.push(exit);

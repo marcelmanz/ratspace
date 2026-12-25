@@ -86,7 +86,7 @@ fn draw_frame(
 
 /// Only the last cells remain during exit. The PTY and input target are gone.
 pub(super) struct PaneExit {
-    started: std::time::Instant,
+    clock: super::animation::Animation,
     origin: (f64, f64),
     frame: RatatuiBuffer,
     title: String,
@@ -97,6 +97,7 @@ impl PaneExit {
         pane: &Pane,
         (x, y, width, height): (f64, f64, u16, u16),
         style: PaneStyle,
+        duration: std::time::Duration,
     ) -> Option<Self> {
         if usize::from(width) * usize::from(height) > 131072 {
             return None;
@@ -105,7 +106,7 @@ impl PaneExit {
         let (ix, iy, w, h) = style.space_content(width, height);
         draw_pane(pane, Rect::new(ix, iy, w, h), &mut frame);
         Some(Self {
-            started: std::time::Instant::now(),
+            clock: super::animation::Animation::new(std::time::Instant::now(), duration),
             origin: (x, y),
             title: pane.title().to_owned(),
             frame,
@@ -113,7 +114,7 @@ impl PaneExit {
     }
 
     pub(super) fn scale(&self, now: std::time::Instant) -> f64 {
-        let t = (now.duration_since(self.started).as_secs_f64() / 0.20).min(1.0);
+        let t = self.clock.progress(now);
         1.0 - t * t * (3.0 - 2.0 * t)
     }
 }
@@ -271,7 +272,13 @@ impl TerminalRenderer {
     }
 
     /// Prepare the splash using the same font and colors as Space.
-    pub(super) fn start_splash(&mut self, width: i32, height: i32) -> Result<()> {
+    pub(super) fn start_splash(
+        &mut self,
+        width: i32,
+        height: i32,
+        step: u8,
+        star_tick: u8,
+    ) -> Result<()> {
         let mut renderer = RatatuiSmithay::new(
             width,
             height,
@@ -282,7 +289,7 @@ impl TerminalRenderer {
         )?;
         renderer.set_bottom_margin_color(self.ui.space_background);
         self.splash_renderer = Some(renderer);
-        self.draw_splash(0, 0)
+        self.draw_splash(step, star_tick)
     }
 
     /// Fade the wordmark into the same starfield used by Space.
@@ -550,7 +557,7 @@ impl TerminalRenderer {
 
         Ok(Self {
             renderer,
-            transfers: Default::default(),
+            transfers: super::transfers::Transfers::new(config.compositor.animations.transfer),
             pane_fonts: Default::default(),
             tab_renderer,
             splash_renderer: None,

@@ -635,3 +635,41 @@ fn touchpad_scroll_moves_individual_rows_and_reloads_without_changing_wheel_step
     scroll("Wheel", None, Some(-120.0));
     until(|| first() == initial - 6);
 }
+
+#[test]
+fn reload_can_finish_a_space_transition_and_disable_motion() {
+    let home = Home::new();
+    home.config("compositor.animations.space_ms = 30000");
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    let mode = || home.run(&["workspace", "snapshot"])["mode"].clone();
+    let geometry = || home.run(&["pane", "list"])[0]["geometry"].clone();
+    let before = geometry();
+    home.run(&["mode", "space"]);
+    // Mode switches block conflicting focus changes until the transition ends.
+    home.fails(&["mode", "multiplexer"]);
+    home.config("compositor.animations.space_ms = -1");
+    home.fails(&["reload"]);
+    home.fails(&["mode", "multiplexer"]);
+    home.config("compositor.animations.space_ms = 0");
+    home.run(&["reload"]);
+    home.run(&["mode", "multiplexer"]);
+    assert_eq!(mode(), "multiplexer");
+    home.run(&["mode", "space"]);
+    assert_eq!(mode(), "space");
+    home.config("compositor.animations.space_ms = 30000");
+    home.run(&["reload"]);
+    home.run(&["mode", "multiplexer"]);
+    home.config("compositor.animations.enabled = false\nfont.size = 17.0");
+    home.run(&["reload"]);
+    assert_eq!(mode(), "multiplexer");
+    let after = geometry();
+    assert_ne!(before, after);
+    home.run(&["mode", "space"]);
+    home.run(&["mode", "multiplexer"]);
+    assert_eq!(geometry(), after);
+    home.run(&["close", "pane-1"]);
+    until(|| mode() == "splash");
+    peer.key(36, true);
+    peer.key(36, false);
+    until(|| mode() == "multiplexer");
+}

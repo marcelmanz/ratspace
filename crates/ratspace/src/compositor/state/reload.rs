@@ -30,8 +30,7 @@ impl State {
                 renderer.set_space_font_size(old.font_size())?;
             }
             if let Some(splash) = &self.splash {
-                renderer.start_splash(width, height)?;
-                renderer.draw_splash(splash.logo_step, splash.star_tick)?;
+                renderer.start_splash(width, height, splash.logo_step, splash.star_tick)?;
             }
             Some(renderer)
         };
@@ -82,20 +81,35 @@ impl State {
         self.leader_pressed_at = None;
         self.bar_animation = bar::BarAnimation::default();
         self.star_interval = config.theme.space.interval();
-        if self.pane_mode.is_none() && !self.detached() {
-            let now = Instant::now();
-            self.tab_notice = Some(now);
-            self.notice = Some((now, "Config reloaded"));
-        }
+        let animations = config.compositor.animations;
+        let renderer_changed = renderer.is_some();
         if let Some(renderer) = renderer {
             self.pane_style = pane_style;
             if self.space.visible && resized {
                 self.space.mux_font_size = config.font.size;
             }
             self.terminal_renderer = Some(renderer);
+        } else if self.animations.transfer != animations.transfer
+            && let Some(current) = &mut self.terminal_renderer
+        {
+            current.transfers = super::super::transfers::Transfers::new(animations.transfer);
+        }
+        if renderer_changed || self.animations != animations {
+            self.animations = animations;
+            self.window_fade = None;
             self.pane_animations.clear();
             self.pending_pane_geometry = None;
             self.tab_transition = None;
+            // Complete the transition on the new renderer so exiting Space
+            // restores the correct grid even if the font changed too.
+            self.finish_space_animations()?;
+        }
+        if self.pane_mode.is_none() && !self.detached() {
+            let now = Instant::now();
+            self.tab_notice = Some(now);
+            self.notice = Some((now, "Config reloaded"));
+        }
+        if renderer_changed {
             self.resize_terminal()?;
             self.schedule_save();
         } else {

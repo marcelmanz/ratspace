@@ -7,8 +7,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const DURATION: Duration = Duration::from_millis(260);
-
 #[derive(Default)]
 struct Link {
     inputs: Option<u64>,
@@ -18,20 +16,34 @@ struct Link {
 
 #[derive(Default)]
 pub(super) struct Transfers {
+    duration: Duration,
     links: FxHashMap<(PaneId, PaneId), Link>,
     next_frame: Option<Instant>,
 }
 
 impl Transfers {
+    pub(super) fn new(duration: Duration) -> Self {
+        Self {
+            duration,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn inputs(&mut self, source: PaneId, target: PaneId, input: &Value) {
+        if self.duration.is_zero() {
+            return;
+        }
         let link = self.links.entry((source, target)).or_default();
         let fingerprint = FxBuildHasher.hash_one(input);
         if link.inputs.replace(fingerprint) != Some(fingerprint) {
-            link.start(&mut self.next_frame);
+            link.start(&mut self.next_frame, self.duration);
         }
     }
 
     pub(super) fn snapshot(&mut self, sources: &[PaneId], target: PaneId, snapshot: &Value) {
+        if self.duration.is_zero() {
+            return;
+        }
         let Some(panes) = snapshot["panes"].as_array() else {
             return;
         };
@@ -58,7 +70,7 @@ impl Transfers {
             let fingerprint = hash.finish();
             let link = self.links.entry((source, target)).or_default();
             if link.snapshot.replace(fingerprint) != Some(fingerprint) {
-                link.start(&mut self.next_frame);
+                link.start(&mut self.next_frame, self.duration);
             }
         }
     }
@@ -78,18 +90,18 @@ impl Transfers {
     ) -> Option<i64> {
         let start = self.links.get(&(source, target))?.started?;
         let elapsed = now.duration_since(start);
-        if elapsed >= DURATION {
+        if elapsed >= self.duration {
             return None;
         }
-        let step = (elapsed.div_duration_f64(DURATION) * length as f64).round() as i64;
+        let step = (elapsed.div_duration_f64(self.duration) * length as f64).round() as i64;
         let next = if step == length {
-            start + DURATION
+            start + self.duration
         } else {
-            let boundary = DURATION.mul_f64((step as f64 + 0.5) / length as f64);
+            let boundary = self.duration.mul_f64((step as f64 + 0.5) / length as f64);
             start
                 + boundary
                     .max(elapsed + Duration::from_millis(20))
-                    .min(DURATION)
+                    .min(self.duration)
         };
         self.next_frame = Some(self.next_frame.map_or(next, |pending| pending.min(next)));
         Some(step)
@@ -106,12 +118,12 @@ impl Transfers {
 }
 
 impl Link {
-    fn start(&mut self, next_frame: &mut Option<Instant>) {
+    fn start(&mut self, next_frame: &mut Option<Instant>, duration: Duration) {
         // Coalesce bursts without restarting the dot halfway along the link.
         let now = Instant::now();
         if self
             .started
-            .is_none_or(|start| now.duration_since(start) >= DURATION)
+            .is_none_or(|start| now.duration_since(start) >= duration)
         {
             self.started = Some(now);
             *next_frame = Some(now);
@@ -123,10 +135,22 @@ impl Link {
 mod tests {
     use super::*;
     use serde_json::json;
+    const DURATION: Duration = Duration::from_millis(260);
+
+    #[test]
+    fn disabled_transfers_skip_tracking_and_wakeups() {
+        let mut transfers = Transfers::new(Duration::ZERO);
+        let source = PaneId::first();
+        let target = PaneId::from_external(2).unwrap();
+        transfers.inputs(source, target, &json!({}));
+        transfers.snapshot(&[source], target, &json!({"panes":[{"id":"pane-1"}]}));
+        assert!(transfers.links.is_empty());
+        assert!(transfers.next_frame.is_none());
+    }
 
     #[test]
     fn idle_polls_and_bursts_do_not_restart_a_pulse() {
-        let mut transfers = Transfers::default();
+        let mut transfers = Transfers::new(DURATION);
         let a = PaneId::first();
         let b = PaneId::from_external(2).unwrap();
         let data = json!({"file":"notes.md"});
@@ -151,7 +175,7 @@ mod tests {
         let a = PaneId::first();
         let b = PaneId::from_external(2).unwrap();
         let target = PaneId::from_external(3).unwrap();
-        let mut transfers = Transfers::default();
+        let mut transfers = Transfers::new(DURATION);
         let mut snapshot = json!({"panes":[{"id":"pane-2"},{"id":"pane-1"}],"apps":[]});
         transfers.snapshot(&[a, b], target, &snapshot);
         for link in transfers.links.values_mut() {

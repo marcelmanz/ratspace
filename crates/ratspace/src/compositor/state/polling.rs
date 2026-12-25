@@ -19,7 +19,7 @@ impl State {
             {
                 self.notice = None;
                 self.request_redraw();
-            } else if elapsed < Duration::from_millis(160) {
+            } else if self.animations.enabled && elapsed < Duration::from_millis(160) {
                 self.request_redraw();
             }
         }
@@ -28,6 +28,7 @@ impl State {
             self.animate_space()?;
             if self.space.visible
                 && self.space.transition.is_none()
+                && self.animations.enabled
                 && let Some(interval) = self.star_interval
             {
                 let now = Instant::now();

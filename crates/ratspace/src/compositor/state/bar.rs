@@ -2,50 +2,44 @@
 
 use std::time::{Duration, Instant};
 
-use super::{State, status};
+use super::{Animation, State, status};
 use anyhow::{Result, anyhow};
 use smithay::reexports::calloop::{LoopHandle, RegistrationToken, channel::Event};
-
-const FADE_IN: Duration = Duration::from_millis(180);
-const FADE_OUT: Duration = Duration::from_millis(200);
 
 #[derive(Default)]
 struct Fade {
     from: f32,
     target: bool,
-    started: Option<Instant>,
+    clock: Option<Animation>,
 }
 
 impl Fade {
     fn value(&self, now: Instant) -> f32 {
-        let Some(started) = self.started else {
+        let Some(clock) = self.clock else {
             return if self.target { 1.0 } else { 0.0 };
         };
-        let duration = if self.target { FADE_IN } else { FADE_OUT };
-        let t = (now.saturating_duration_since(started).as_secs_f32() / duration.as_secs_f32())
-            .clamp(0.0, 1.0);
+        let t = clock.progress(now) as f32;
         let eased = t * t * (3.0 - 2.0 * t);
         let target = if self.target { 1.0 } else { 0.0 };
         self.from + (target - self.from) * eased
     }
 
-    fn set(&mut self, target: bool, now: Instant) -> bool {
+    fn set(&mut self, target: bool, now: Instant, duration: Duration) -> bool {
         if self.target == target {
             return false;
         }
         self.from = self.value(now);
         self.target = target;
-        self.started = Some(now);
+        self.clock = (!duration.is_zero()).then(|| Animation::new(now, duration));
         true
     }
 
     fn tick(&mut self, now: Instant) -> bool {
-        let Some(started) = self.started else {
+        let Some(clock) = self.clock else {
             return false;
         };
-        let duration = if self.target { FADE_IN } else { FADE_OUT };
-        if now.saturating_duration_since(started) >= duration {
-            self.started = None;
+        if clock.finished(now) {
+            self.clock = None;
         }
         true
     }
@@ -141,10 +135,15 @@ impl State {
             .bar_animation
             .tabs
             .value(now)
-            .max(self.tab_notice.map_or(0.0, super::notice_opacity));
+            .max(self.tab_notice.map_or(0.0, |start| {
+                if self.animations.enabled {
+                    super::notice_opacity(start)
+                } else {
+                    1.0
+                }
+            }));
         let status = self.status_ready_at.map_or(0.0, |ready| {
-            let t = (now.saturating_duration_since(ready).as_secs_f32() / FADE_IN.as_secs_f32())
-                .clamp(0.0, 1.0);
+            let t = Animation::new(ready, self.animations.bar_in).progress(now) as f32;
             self.bar_animation
                 .status
                 .value(now)
@@ -153,14 +152,26 @@ impl State {
         (tabs, status)
     }
 
+    fn bar_duration(&self, visible: bool) -> Duration {
+        if visible {
+            self.animations.bar_in
+        } else {
+            self.animations.bar_out
+        }
+    }
+
     pub(super) fn set_leader_down(&mut self, down: bool) {
         let now = Instant::now();
         self.leader_pressed_at = down.then_some(now);
-        self.bar_animation.tabs.set(down, now);
+        self.bar_animation
+            .tabs
+            .set(down, now, self.bar_duration(down));
     }
 
     pub(super) fn set_bar_status(&mut self, visible: bool) -> bool {
-        self.bar_animation.status.set(visible, Instant::now())
+        self.bar_animation
+            .status
+            .set(visible, Instant::now(), self.bar_duration(visible))
     }
 
     pub(super) fn bar_status_requested(&self) -> bool {
@@ -172,7 +183,11 @@ impl State {
         let status = self.bar_animation.status.tick(now);
         let tab_notice = self.tab_notice.is_some_and(|started| {
             let elapsed = now.saturating_duration_since(started);
-            elapsed < Duration::from_millis(160) || elapsed >= Duration::from_millis(1400)
+            if self.animations.enabled {
+                elapsed < Duration::from_millis(160) || elapsed >= Duration::from_millis(1400)
+            } else {
+                elapsed >= Duration::from_millis(1800)
+            }
         });
         if self.tab_notice.is_some_and(|started| {
             now.saturating_duration_since(started) >= Duration::from_millis(1800)
@@ -182,7 +197,7 @@ impl State {
         let status_ready = self.bar_status_requested()
             && self
                 .status_ready_at
-                .is_some_and(|ready| now.saturating_duration_since(ready) < FADE_IN);
+                .is_some_and(|ready| now.saturating_duration_since(ready) < self.animations.bar_in);
         if tabs || status || status_ready || tab_notice {
             self.request_redraw();
         }
@@ -200,17 +215,30 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{FADE_IN, Fade};
+    use super::Fade;
     use std::time::{Duration, Instant};
+
+    const FADE_IN: Duration = Duration::from_millis(180);
+
+    #[test]
+    fn zero_duration_updates_the_overlay_without_scheduling_frames() {
+        let now = Instant::now();
+        let mut fade = Fade::default();
+        for visible in [true, false] {
+            assert!(fade.set(visible, now, Duration::ZERO));
+            assert_eq!(fade.value(now), if visible { 1.0 } else { 0.0 });
+            assert!(!fade.tick(now));
+        }
+    }
 
     #[test]
     fn reversing_a_fade_keeps_its_current_value() {
         let start = Instant::now();
         let mut fade = Fade::default();
-        fade.set(true, start);
+        fade.set(true, start, FADE_IN);
         let midway = start + FADE_IN / 2;
         let before = fade.value(midway);
-        fade.set(false, midway);
+        fade.set(false, midway, Duration::from_millis(200));
         assert!((fade.value(midway) - before).abs() < f32::EPSILON);
         assert!(fade.value(midway + FADE_IN / 2) < before);
     }

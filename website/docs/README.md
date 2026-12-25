@@ -75,6 +75,22 @@ also reloads its local `[pointer]` settings.
 Set `touchpad_scroll_speed` under `[pointer]` to adjust two-finger scrolling in
 terminals, components, apps and Space. The default is `1.5`. Try `2.0` for faster scrolling.
 
+### Animations
+
+Set transition times in milliseconds under `[compositor.animations]`. Use `0`
+to skip a transition or `enabled = false` to turn off all compositor animations.
+
+```toml
+[compositor.animations]
+tab_ms = 140
+space_ms = 180
+camera_ms = 0
+```
+
+The [default config](../../crates/ratspace/config/ratspace.toml) also lists timings
+for pane layouts, opening and closing panes in Space, app fades, the bar and
+component connections. Run `ratspace reload` to try your changes.
+
 ### Key bindings
 
 Hold <kbd>Leader</kbd> and press a key.

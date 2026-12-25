@@ -67,15 +67,14 @@ mod xdg_shell;
 
 use self::handlers::ClientState;
 pub(crate) use self::windows::PaneWindowRenderElement;
+use super::animation::Animation;
 
 pub(crate) type DmabufImporter = Rc<dyn Fn(&Dmabuf) -> bool>;
 
 type PointerReload = Box<dyn Fn(&crate::config::PointerConfig) -> Result<()>>;
 
-const TAB_SWITCH_DURATION: Duration = Duration::from_millis(220);
 const SPLASH_DURATION: Duration = Duration::from_secs(2);
 const SPLASH_FADE_DURATION: Duration = Duration::from_millis(300);
-const WINDOW_FADE_DURATION: Duration = Duration::from_millis(200);
 
 /// Holds Wayland protocol state and the terminal panes shown on the output.
 pub(crate) struct State {
@@ -198,6 +197,7 @@ pub(crate) struct State {
     /// Pixel renderer for the shell's terminal cells.
     pub(super) terminal_renderer: Option<TerminalRenderer>,
     space: space::Space,
+    animations: crate::config::Animations,
     star_interval: Option<Duration>,
     /// Whether every shell PTY closed and caused the event loop to stop.
     pub(super) shell_closed: bool,
@@ -233,29 +233,28 @@ struct ShellKeyRepeat {
 struct PaneTransition {
     from: ratatui::layout::Rect,
     to: ratatui::layout::Rect,
-    started: Instant,
+    clock: Animation,
 }
 
 struct WindowFade {
     surface: WlSurface,
     pane: PaneId,
     space: bool,
-    started: Instant,
+    clock: Animation,
     from: f32,
     to: f32,
 }
 
 impl WindowFade {
     fn amount(&self) -> f32 {
-        let t =
-            (self.started.elapsed().as_secs_f32() / WINDOW_FADE_DURATION.as_secs_f32()).min(1.0);
+        let t = self.clock.progress(Instant::now()) as f32;
         let eased = t * t * (3.0 - 2.0 * t);
         self.from + (self.to - self.from) * eased
     }
 }
 
 struct TabTransition {
-    started: Instant,
+    clock: Animation,
     direction: isize,
     pixels: MemoryRenderBuffer,
     font_layers: Vec<super::renderer::FontLayer>,
@@ -452,6 +451,7 @@ impl State {
             multiplexer: None,
             terminal_renderer: None,
             space: space::Space::default(),
+            animations: config.compositor.animations,
             star_interval: config.theme.space.interval(),
             shell_closed: false,
             failure: None,
@@ -520,8 +520,12 @@ impl State {
         if let Some(renderer) = &mut self.terminal_renderer {
             renderer.resize(self.output_size.0, self.output_size.1);
             if let Some(splash) = &self.splash {
-                renderer.start_splash(self.output_size.0, self.output_size.1)?;
-                renderer.draw_splash(splash.logo_step, splash.star_tick)?;
+                renderer.start_splash(
+                    self.output_size.0,
+                    self.output_size.1,
+                    splash.logo_step,
+                    splash.star_tick,
+                )?;
             }
             self.resize_terminal()?;
         }
@@ -657,19 +661,25 @@ impl State {
         if self.detached() {
             return Ok(());
         }
-        self.terminal_renderer
+        let idle = self
+            .multiplexer
+            .as_ref()
+            .is_some_and(Multiplexer::all_panes_closed);
+        if !self.animations.enabled && !idle {
+            return Ok(());
+        }
+        let renderer = self
+            .terminal_renderer
             .as_mut()
-            .context("terminal renderer not initialized")?
-            .start_splash(self.output_size.0, self.output_size.1)?;
+            .context("terminal renderer not initialized")?;
+        let logo_step = if self.animations.enabled { 0 } else { 4 };
+        renderer.start_splash(self.output_size.0, self.output_size.1, logo_step, 0)?;
         let now = Instant::now();
         self.splash = Some(Splash {
-            idle: self
-                .multiplexer
-                .as_ref()
-                .is_some_and(Multiplexer::all_panes_closed),
+            idle,
             started: now,
             last_frame: now,
-            logo_step: 0,
+            logo_step,
             star_tick: 0,
         });
         self.request_redraw();
@@ -722,14 +732,19 @@ impl State {
         };
         let now = Instant::now();
         let elapsed = now.duration_since(splash.started);
-        if !splash.idle && elapsed >= SPLASH_DURATION {
+        if !splash.idle && (!self.animations.enabled || elapsed >= SPLASH_DURATION) {
             self.dismiss_splash();
             return Ok(());
         }
-        let step = (elapsed.as_millis() / 50).min(4) as u8;
-        let star_tick = self.star_interval.map_or(0, |interval| {
-            (elapsed.as_millis() / interval.as_millis()).wrapping_mul(2) as u8
-        });
+        let (step, star_tick) = if self.animations.enabled {
+            let step = (elapsed.as_millis() / 50).min(4) as u8;
+            let tick = self.star_interval.map_or(0, |interval| {
+                (elapsed.as_millis() / interval.as_millis()).wrapping_mul(2) as u8
+            });
+            (step, tick)
+        } else {
+            (4, 0)
+        };
         if step != splash.logo_step || star_tick != splash.star_tick {
             splash.logo_step = step;
             splash.star_tick = star_tick;
@@ -808,12 +823,14 @@ impl State {
         let (started, _) = self.notice?;
         let (buffer, size, offset) = self.terminal_renderer.as_ref()?.notice_pixels();
         let now = Instant::now();
-        let opacity = notice_overlay_opacity(
-            started,
-            now,
-            self.pane_mode.is_some(),
-            self.bar_opacities_at(now).0,
-        );
+        let tabs = self.bar_opacities_at(now).0;
+        let opacity = if self.animations.enabled {
+            notice_overlay_opacity(started, now, self.pane_mode.is_some(), tabs)
+        } else if self.pane_mode.is_some() {
+            1.0
+        } else {
+            tabs
+        };
         (size.0 > 0 && opacity > 0.0).then_some((buffer, size, offset, opacity))
     }
 

@@ -1,6 +1,6 @@
 //! The scratchpad's world coordinates and interaction state.
 
-use super::State;
+use super::{Animation, State};
 use crate::multiplexer::PaneId;
 use anyhow::{Context, Result};
 use rustc_hash::FxHashMap;
@@ -67,7 +67,6 @@ fn tab_grid_position(
 
 pub(in crate::compositor) const WIDTH: u16 = 64;
 pub(in crate::compositor) const HEIGHT: u16 = 20;
-const TERMINAL_ENTRANCE_DURATION: std::time::Duration = std::time::Duration::from_millis(240);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(in crate::compositor) enum Target {
@@ -101,8 +100,7 @@ pub(in crate::compositor) enum Drag {
 }
 
 pub(super) struct CameraAnimation {
-    start: Instant,
-    duration: std::time::Duration,
+    clock: Animation,
     from_center: (f64, f64),
     to_center: (f64, f64),
     from_font: f32,
@@ -117,12 +115,12 @@ pub(in crate::compositor) struct Space {
     saved: FxHashMap<PaneId, (f64, f64, u16, u16)>,
     saved_layout: Vec<(usize, Vec<(PaneId, ratatui::layout::Rect)>)>,
     pub(in crate::compositor) visible: bool,
-    pub(in crate::compositor) transition: Option<(Instant, bool)>,
+    pub(in crate::compositor) transition: Option<(Animation, bool)>,
     pub(super) layout_dirty: bool,
     pub(super) pending_split: Option<(PaneId, PaneId)>,
     pub(super) camera_animation: Option<CameraAnimation>,
     pub(in crate::compositor) exits: Vec<super::super::renderer::PaneExit>,
-    pub(super) terminal_entrances: FxHashMap<PaneId, Instant>,
+    pub(super) terminal_entrances: FxHashMap<PaneId, Animation>,
     pub(super) last_entrance_frame: Option<Instant>,
     pub(in crate::compositor) star_tick: u8,
     pub(super) last_star_update: Option<Instant>,
@@ -199,13 +197,11 @@ impl Space {
         item: &SpaceItem,
         now: Instant,
     ) -> (f64, f64, u16, u16) {
-        let Some((start, _)) = self.transition else {
+        let Some((clock, _)) = self.transition else {
             if let Target::Terminal(id) = item.target
-                && let Some(start) = self.terminal_entrances.get(&id)
+                && let Some(entrance) = self.terminal_entrances.get(&id)
             {
-                let progress = (now.duration_since(*start).as_secs_f64()
-                    / TERMINAL_ENTRANCE_DURATION.as_secs_f64())
-                .clamp(0.0, 1.0);
+                let progress = entrance.progress(now);
                 let eased = 1.0 - (1.0 - progress).powi(3);
                 let scale = 0.1 + 0.9 * eased;
                 let width = (f64::from(item.width) * scale).round().max(1.0) as u16;
@@ -214,7 +210,7 @@ impl Space {
             }
             return (item.x, item.y, item.width, item.height);
         };
-        let t = (now.duration_since(start).as_secs_f64() / 0.26).clamp(0.0, 1.0);
+        let t = clock.progress(now);
         let t = t * t * (3.0 - 2.0 * t);
         let lerp = |a: f64, b: f64| a + (b - a) * t;
         (

@@ -1,9 +1,9 @@
 //! Space camera positioning, zoom, and overview controls.
 
 use anyhow::{Context, Result};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::super::State;
+use super::super::{Animation, State};
 use super::{CameraAnimation, Target};
 
 impl State {
@@ -101,7 +101,7 @@ impl State {
             .set_space_font_size(old_font)?;
         self.space.pending_zoom = 0.0;
         self.space.app_resize_deferred = false;
-        self.animate_space_camera(target, font);
+        self.animate_space_camera(target, font, self.animations.camera);
         Ok(())
     }
 
@@ -112,7 +112,11 @@ impl State {
         self.space.pending_zoom = 0.0;
         self.space.app_resize_deferred = false;
         if let Some((center, font)) = self.space.before_fullscreen.take() {
-            self.animate_space_camera((center.0, center.1, center.0, center.1), font);
+            self.animate_space_camera(
+                (center.0, center.1, center.0, center.1),
+                font,
+                self.animations.camera,
+            );
             return Ok(());
         }
         let Some(bounds) = self.space_bounds(None) else {
@@ -134,7 +138,7 @@ impl State {
             .unwrap()
             .set_space_font_size(current_font)?;
         self.space.before_fullscreen = Some((center, current_font));
-        self.animate_space_camera(bounds, font);
+        self.animate_space_camera(bounds, font, self.animations.camera);
         Ok(())
     }
 
@@ -201,7 +205,12 @@ impl State {
             .reduce(|a, b| (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3)))
     }
 
-    fn animate_space_camera(&mut self, bounds: (f64, f64, f64, f64), font: f32) {
+    fn animate_space_camera(
+        &mut self,
+        bounds: (f64, f64, f64, f64),
+        font: f32,
+        duration: Duration,
+    ) {
         let (cols, rows) = self.terminal_size();
         let from_center = (
             self.space.x + f64::from(cols) / 2.0,
@@ -210,8 +219,7 @@ impl State {
         let to_center = ((bounds.0 + bounds.2) / 2.0, (bounds.1 + bounds.3) / 2.0);
         let from_font = self.terminal_renderer.as_ref().unwrap().font_size();
         self.space.camera_animation = Some(CameraAnimation {
-            start: Instant::now(),
-            duration: std::time::Duration::from_millis(320),
+            clock: Animation::new(Instant::now(), duration),
             from_center,
             to_center,
             from_font,
@@ -245,7 +253,7 @@ impl State {
                 item.x + f64::from(item.width),
                 item.y + f64::from(item.height),
             );
-            self.animate_space_camera(bounds, size);
+            self.animate_space_camera(bounds, size, self.animations.camera);
         }
     }
 
@@ -254,10 +262,7 @@ impl State {
             self.space_bounds(self.multiplexer.as_ref().map(|mux| mux.active_tab_index()))
         {
             let font = self.terminal_renderer.as_ref().unwrap().font_size();
-            self.animate_space_camera(bounds, font);
-            if let Some(animation) = &mut self.space.camera_animation {
-                animation.duration = super::super::TAB_SWITCH_DURATION;
-            }
+            self.animate_space_camera(bounds, font, self.animations.tab);
         }
     }
 }

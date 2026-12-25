@@ -3,7 +3,7 @@
 use anyhow::{Context, Result};
 use std::time::Instant;
 
-use super::super::State;
+use super::super::{Animation, State};
 use super::{SpaceItem, Target, spaced_tabs, tab_grid_position};
 
 impl State {
@@ -212,7 +212,8 @@ impl State {
                 .unwrap_or(Target::Terminal(active_pane));
             self.space.selected = Some(target.clone());
             self.space_focus(Some(target));
-            self.space.transition = Some((Instant::now(), false));
+            self.space.transition =
+                Some((Animation::new(Instant::now(), self.animations.space), false));
         } else {
             let (cols, rows) = self.terminal_size();
             let font = self
@@ -277,7 +278,8 @@ impl State {
                     item.height = 1;
                 }
             }
-            self.space.transition = Some((Instant::now(), true));
+            self.space.transition =
+                Some((Animation::new(Instant::now(), self.animations.space), true));
             self.space_focus(None);
         }
         if self.detached() {
@@ -287,9 +289,26 @@ impl State {
             Instant::now(),
             if entering { "Space" } else { "Multiplexer" },
         ));
+        if self.animations.space.is_zero() {
+            return self.animate_space();
+        }
         self.redraw_terminal()?;
         self.request_redraw();
         Ok(())
+    }
+
+    /// Finish an in-flight mode change through its normal focus and layout path.
+    pub(in crate::compositor::state) fn finish_space_animations(&mut self) -> Result<()> {
+        self.space.terminal_entrances.clear();
+        self.space.exits.clear();
+        let instant = Animation::new(Instant::now(), std::time::Duration::ZERO);
+        if let Some((clock, _)) = &mut self.space.transition {
+            *clock = instant;
+        }
+        if let Some(camera) = &mut self.space.camera_animation {
+            camera.clock = instant;
+        }
+        self.animate_space()
     }
 
     pub(in crate::compositor::state) fn animate_space(&mut self) -> Result<()> {
@@ -304,9 +323,9 @@ impl State {
             {
                 self.space.last_entrance_frame = Some(now);
                 self.space.exits.retain(|exit| exit.scale(now) > 0.0);
-                self.space.terminal_entrances.retain(|_, started| {
-                    now.duration_since(*started) < super::TERMINAL_ENTRANCE_DURATION
-                });
+                self.space
+                    .terminal_entrances
+                    .retain(|_, clock| !clock.finished(now));
                 self.update_space_placements(false)?;
                 self.request_redraw();
             }
@@ -318,8 +337,7 @@ impl State {
             let progress = if self.detached() {
                 1.0
             } else {
-                (animation.start.elapsed().as_secs_f64() / animation.duration.as_secs_f64())
-                    .clamp(0.0, 1.0)
+                animation.clock.progress(Instant::now())
             };
             let t = progress * progress * (3.0 - 2.0 * progress);
             let lerp = |a: f64, b: f64| a + (b - a) * t;
@@ -362,9 +380,8 @@ impl State {
                 self.request_redraw();
             }
         }
-        if let Some((start, exiting)) = self.space.transition {
-            let finished =
-                self.detached() || start.elapsed() >= std::time::Duration::from_millis(260);
+        if let Some((clock, exiting)) = self.space.transition {
+            let finished = self.detached() || clock.finished(Instant::now());
             if finished {
                 self.space.transition = None;
                 if exiting {

@@ -128,6 +128,8 @@ mod tests {
         fs::write(
             user.join(CONFIG_FILE),
             r#"
+                [compositor.animations]
+                pane_ms = 115
                 [bindings.multiplexer]
                 leader = "super"
                 [bindings.space]
@@ -137,6 +139,10 @@ mod tests {
         .unwrap();
         let config = load();
         assert_eq!(config.font.size, defaults.font.size);
+        let animations = config.compositor.animations;
+        assert!(animations.enabled);
+        assert_eq!(animations.pane.as_millis(), 115);
+        assert_eq!(animations.tab, defaults.compositor.animations.tab);
         assert_eq!(config.bindings.multiplexer.leader, "super");
         assert_eq!(
             config.bindings.multiplexer.keys.len(),

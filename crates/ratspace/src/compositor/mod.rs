@@ -1,3 +1,4 @@
+mod animation;
 mod input;
 mod palette;
 mod pane_style;

@@ -8,8 +8,9 @@ use smithay::backend::renderer::{
 };
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 
-use super::{PaneTransition, State};
+use super::{Animation, PaneTransition, State};
 use crate::multiplexer::PaneId;
+use std::time::Instant;
 
 fn tab_offsets(width: i32, direction: isize, progress: f64) -> (i32, i32) {
     let t = progress.clamp(0.0, 1.0);
@@ -21,7 +22,7 @@ fn tab_offsets(width: i32, direction: isize, progress: f64) -> (i32, i32) {
 
 impl State {
     pub(super) fn begin_window_fade(&mut self, surface: WlSurface, pane: PaneId, to: f32) {
-        if self.detached() {
+        if self.detached() || self.animations.window.is_zero() {
             return;
         }
         let from = self
@@ -35,7 +36,7 @@ impl State {
             surface,
             pane,
             space: self.space.visible,
-            started: std::time::Instant::now(),
+            clock: Animation::new(Instant::now(), self.animations.window),
             from,
             to,
         });
@@ -43,7 +44,7 @@ impl State {
 
     /// Captures current pane rectangles before a split, tab, or layout change.
     pub(super) fn begin_pane_animation(&mut self) {
-        if self.detached() {
+        if self.detached() || self.space.visible || self.animations.pane.is_zero() {
             return;
         }
         self.pending_pane_geometry = Some(self.pane_arrangement().into_iter().collect());
@@ -54,7 +55,7 @@ impl State {
         if self.detached() || self.multiplexer.is_none() {
             return;
         }
-        if self.space.visible {
+        if self.space.visible || self.animations.pane.is_zero() {
             self.pending_pane_geometry = None;
             self.pane_animations.clear();
             return;
@@ -63,7 +64,7 @@ impl State {
         let target = self.target_pane_arrangement();
         let old = self.pending_pane_geometry.take().unwrap_or_default();
         let center = Rect::new(cols / 2, rows / 2, 0, 0);
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if self.last_pane_animation_frame.is_none() {
             self.last_pane_animation_frame = Some(now);
         }
@@ -75,7 +76,7 @@ impl State {
                     PaneTransition {
                         from: old.get(&id).copied().unwrap_or(center),
                         to,
-                        started: now,
+                        clock: Animation::new(now, self.animations.pane),
                     },
                 )
             })
@@ -84,43 +85,44 @@ impl State {
 
     /// Capture the outgoing workspace before changing tabs.
     pub(super) fn capture_tab_transition(&mut self) {
-        self.tab_transition = if self.detached() || self.space.visible {
-            None
-        } else {
-            self.terminal_renderer
-                .as_ref()
-                .map(|renderer| super::TabTransition {
-                    started: std::time::Instant::now(),
-                    direction: 1,
-                    pixels: renderer.snapshot(),
-                    font_layers: renderer.font_layers().to_vec(),
-                    cell_pixels: renderer.cell_pixel_size(),
-                    source_size: self.terminal_source_size(),
-                    windows: self
-                        .window_panes
-                        .iter()
-                        .filter(|(_, id)| !self.terminal_visible_panes.contains(id))
-                        .filter_map(|(surface, id)| {
-                            self.pane_bounds(*id).map(|bounds| {
-                                let floating = self
-                                    .multiplexer
-                                    .as_ref()
-                                    .is_some_and(|mux| mux.pane_is_floating(*id));
-                                (surface.clone(), bounds, floating)
+        self.tab_transition =
+            if self.detached() || self.space.visible || self.animations.tab.is_zero() {
+                None
+            } else {
+                self.terminal_renderer
+                    .as_ref()
+                    .map(|renderer| super::TabTransition {
+                        clock: Animation::new(Instant::now(), self.animations.tab),
+                        direction: 1,
+                        pixels: renderer.snapshot(),
+                        font_layers: renderer.font_layers().to_vec(),
+                        cell_pixels: renderer.cell_pixel_size(),
+                        source_size: self.terminal_source_size(),
+                        windows: self
+                            .window_panes
+                            .iter()
+                            .filter(|(_, id)| !self.terminal_visible_panes.contains(id))
+                            .filter_map(|(surface, id)| {
+                                self.pane_bounds(*id).map(|bounds| {
+                                    let floating = self
+                                        .multiplexer
+                                        .as_ref()
+                                        .is_some_and(|mux| mux.pane_is_floating(*id));
+                                    (surface.clone(), bounds, floating)
+                                })
                             })
-                        })
-                        .collect(),
-                })
-        };
+                            .collect(),
+                    })
+            };
     }
 
     /// Slide both workspaces together without changing their pane geometry.
     pub(super) fn finish_tab_animation(&mut self, direction: isize) {
         self.pending_pane_geometry = None;
         self.pane_animations.clear();
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         if let Some(transition) = &mut self.tab_transition {
-            transition.started = now;
+            transition.clock = Animation::new(now, self.animations.tab);
             transition.direction = direction.signum();
             self.last_pane_animation_frame = Some(now);
         }
@@ -136,8 +138,7 @@ impl State {
         i32,
     )> {
         let animation = self.tab_transition.as_ref()?;
-        let progress =
-            animation.started.elapsed().as_secs_f64() / super::TAB_SWITCH_DURATION.as_secs_f64();
+        let progress = animation.clock.progress(Instant::now());
         let (outgoing, incoming) = tab_offsets(self.output_size.0, animation.direction, progress);
         Some((&animation.pixels, animation.source_size, outgoing, incoming))
     }
@@ -215,7 +216,7 @@ impl State {
             self.last_pane_animation_frame = None;
             return Ok(());
         }
-        let now = std::time::Instant::now();
+        let now = Instant::now();
         let frame_interval = std::time::Duration::from_millis(16);
         if self
             .last_pane_animation_frame
@@ -225,7 +226,7 @@ impl State {
         }
         self.last_pane_animation_frame = Some(now);
         let window_fade_finished = self.window_fade.as_ref().is_some_and(|animation| {
-            animation.started.elapsed() >= super::WINDOW_FADE_DURATION
+            animation.clock.finished(now)
                 || animation.space != self.space.visible
                 || if animation.space {
                     match &self.space.focus {
@@ -260,15 +261,18 @@ impl State {
         }
         let had_pane_animation = !self.pane_animations.is_empty();
         if !self.pane_animations.is_empty()
-            && self.pane_animations.values().all(|animation| {
-                now.duration_since(animation.started) >= std::time::Duration::from_millis(220)
-            })
+            && self
+                .pane_animations
+                .values()
+                .all(|animation| animation.clock.finished(now))
         {
             self.pane_animations.clear();
         }
-        if self.tab_transition.as_ref().is_some_and(|animation| {
-            now.duration_since(animation.started) >= super::TAB_SWITCH_DURATION
-        }) {
+        if self
+            .tab_transition
+            .as_ref()
+            .is_some_and(|animation| animation.clock.finished(now))
+        {
             self.tab_transition = None;
         }
         if had_pane_animation {
@@ -282,13 +286,18 @@ impl State {
         if self.multiplexer.is_none() {
             return Vec::new();
         }
-        self.target_pane_arrangement()
+        let targets = self.target_pane_arrangement();
+        if self.pane_animations.is_empty() {
+            return targets;
+        }
+        let now = Instant::now();
+        targets
             .into_iter()
             .map(|(id, target)| {
                 let Some(animation) = self.pane_animations.get(&id) else {
                     return (id, target);
                 };
-                let t = (animation.started.elapsed().as_secs_f32() / 0.22).clamp(0.0, 1.0);
+                let t = animation.clock.progress(now) as f32;
                 let eased = 1.0 - (1.0 - t).powi(3);
                 let lerp = |from: u16, to: u16| {
                     (f32::from(from) + (f32::from(to) - f32::from(from)) * eased)

@@ -304,9 +304,12 @@ impl State {
         for item in &items {
             if let Target::Terminal(id) = item.target
                 && !self.detached()
+                && !self.animations.open.is_zero()
                 && !order.contains_key(&item.target)
             {
-                self.space.terminal_entrances.insert(id, now);
+                self.space
+                    .terminal_entrances
+                    .insert(id, super::Animation::new(now, self.animations.open));
             }
         }
         items.sort_by_key(|item| order.get(&item.target).copied().unwrap_or(usize::MAX));

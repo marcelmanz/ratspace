@@ -4,7 +4,10 @@ use serde::Deserialize;
 
 use crate::multiplexer::MultiplexerAction;
 
+mod animations;
 mod load;
+
+pub(crate) use animations::Animations;
 
 /// Name of the Wayland display environment variable.
 pub(crate) const WAYLAND_DISPLAY: &str = "WAYLAND_DISPLAY";
@@ -262,6 +265,7 @@ pub(crate) struct AnsiColors {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct CompositorConfig {
+    pub(crate) animations: Animations,
     /// Pane borders and focus colors.
     pub(crate) style: PaneStyleConfig,
 }

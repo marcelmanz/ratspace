@@ -117,6 +117,20 @@ keys = [
   { key = "Down", action = "MoveDown" },
 ]
 
+[compositor.animations]
+enabled = true
+# Durations in milliseconds. Use 0 to skip a transition.
+pane_ms = 220
+tab_ms = 220
+window_ms = 200
+space_ms = 260
+camera_ms = 320
+open_ms = 240
+close_ms = 200
+transfer_ms = 260
+bar_in_ms = 180
+bar_out_ms = 200
+
 [compositor.style]
 border = "rounded" # none, plain, rounded, double, or thick
 active_border_color = "#74879a"
