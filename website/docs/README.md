@@ -69,7 +69,8 @@ Space, move and resize each have their own `leader`.
 
 After editing the file, run `ratspace reload` in a Ratspace terminal. Your programs
 keep running. If a setting is invalid, Ratspace reports the error and keeps the
-previous settings. Changes to `[env]` apply to new panes.
+previous settings. Changes to `[env]` apply to new panes. On a TTY, the viewer
+also reloads its local `[pointer]` settings.
 
 ### Key bindings
 

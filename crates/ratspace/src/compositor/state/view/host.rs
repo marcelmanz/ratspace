@@ -36,6 +36,7 @@ pub(in crate::compositor::state) struct Attachment {
     cursor: Option<CursorIcon>,
     pub(super) surface: Option<RefCell<Surface>>,
     resize: Option<(i32, i32, f64)>,
+    tty: bool,
     switching: bool,
     pending: bool,
     dirty: bool,
@@ -125,6 +126,7 @@ impl State {
             cursor: Some(CursorIcon::Default),
             surface: None,
             resize: None,
+            tty: false,
             switching: false,
             pending: false,
             dirty: false,
@@ -154,6 +156,16 @@ impl State {
         Ok(())
     }
 
+    pub(in crate::compositor::state) fn reload_viewer_pointer(&self) -> Result<()> {
+        if let Some(viewer) = &self.attachment
+            && viewer.tty
+            && !viewer.switching
+        {
+            wire::send(&viewer.socket, &Reply::ReloadPointer, None)?;
+        }
+        Ok(())
+    }
+
     fn is_viewer(&self, peer: &Arc<UnixStream>) -> bool {
         self.attachment
             .as_ref()
@@ -174,10 +186,12 @@ impl State {
                 width,
                 height,
                 scale,
+                tty,
             } => {
                 shared::check_size(width, height)?;
                 ensure!(width >= 320 && height >= 200, "viewer resolution too small");
                 ensure!((0.5..=8.).contains(&scale), "invalid display scale");
+                attachment.tty = tty;
                 attachment.resize = Some((width, height, scale));
                 self.request_redraw();
             }

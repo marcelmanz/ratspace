@@ -574,3 +574,20 @@ fn sessions_picker_reloads_the_highlighted_host_without_switching() {
         false
     );
 }
+
+#[test]
+fn tty_viewer_gets_pointer_reload_only_after_valid_settings() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let peer = Viewer::connect(&info);
+    assert_eq!(peer.receive().0, json!({"Hello":1}));
+    peer.send(json!({"Resize":{"width":800, "height":480, "scale":1.0, "tty":true}}));
+    assert!(peer.receive().0["Frame"].is_object());
+    home.config("pointer.mouse_acceleration = 2.0");
+    home.fails(&["-s", "work", "reload"]);
+    home.config("pointer.cursor_size = 48");
+    home.run(&["-s", "work", "reload"]);
+    assert_eq!(peer.receive().0, json!("ReloadPointer"));
+    peer.send(json!("Ready"));
+    assert!(peer.receive().0["Frame"].is_object());
+}

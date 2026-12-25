@@ -20,7 +20,11 @@ impl State {
     ) -> Result<()> {
         let mut next = Viewer::new(socket, handle);
         let output = self.output.as_ref().context("no active display")?;
-        next.resize(self.output_size, output.current_scale().fractional_scale())?;
+        next.resize(
+            self.output_size,
+            output.current_scale().fractional_scale(),
+            self.tty_pointer.is_some(),
+        )?;
         let focus = self.host_clipboard_focus();
         if let Some(focused) = focus {
             next.send(Request::Clipboard)?;

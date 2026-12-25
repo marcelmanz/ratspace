@@ -26,13 +26,23 @@ pub const VERSION: u32 = 1;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub enum Request {
-    Resize { width: i32, height: i32, scale: f64 },
+    Resize {
+        width: i32,
+        height: i32,
+        scale: f64,
+        #[serde(default)]
+        tty: bool,
+    },
     Ready,
     SwitchFailed,
     Focus(bool),
     Clipboard,
     CapsLock(bool),
-    Key { code: u32, pressed: bool, time: u32 },
+    Key {
+        code: u32,
+        pressed: bool,
+        time: u32,
+    },
     Pointer(Pointer),
 }
 
@@ -48,6 +58,8 @@ pub enum Reply {
         damage: [i32; 4],
     },
     Cursor(Option<String>),
+    /// Ask a TTY viewer to re-read its own local pointer settings.
+    ReloadPointer,
     ReadClipboard,
     WriteClipboard,
 }

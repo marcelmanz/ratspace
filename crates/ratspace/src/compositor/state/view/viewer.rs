@@ -101,6 +101,7 @@ impl Viewer {
         &mut self,
         (width, height): (i32, i32),
         scale: f64,
+        tty: bool,
     ) -> Result<()> {
         // Keep a very large or minimized viewer usable by fitting the session
         // inside the virtual output budget. Pointer coordinates are normalized.
@@ -114,6 +115,7 @@ impl Viewer {
             width,
             height,
             scale,
+            tty,
         })?;
         Ok(())
     }
@@ -153,6 +155,14 @@ impl State {
                     )));
                 }
                 self.request_redraw();
+            }
+            Reply::ReloadPointer => {
+                if let Some(reload) = &self.tty_pointer {
+                    match crate::Config::load().and_then(|config| reload(&config.pointer)) {
+                        Ok(()) => self.request_redraw(),
+                        Err(error) => eprintln!("ratspace: reload pointer: {error:#}"),
+                    }
+                }
             }
             Reply::Cursor(icon) => {
                 viewer.cursor = match icon {

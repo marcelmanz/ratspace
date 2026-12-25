@@ -33,8 +33,9 @@ use smithay::{
     utils::{DeviceFd, Transform},
 };
 
-use super::cursor::Cursors;
+mod pointer;
 use crate::{compositor::state::State, config::PointerConfig};
+use pointer::Pointer;
 
 type OutputElement = super::scene::OutputElement<GlesRenderer>;
 
@@ -63,7 +64,7 @@ struct TtyBackend {
     drm_output: TtyDrmOutput,
     /// GLES renderer bound to the DRM device's GBM buffers.
     renderer: GlesRenderer,
-    cursors: Cursors,
+    pointer: Pointer,
     /// Wayland output used for surface rendering and callbacks.
     output: Output,
     /// CRTC whose pageflip events complete our submitted frames.
@@ -86,17 +87,7 @@ impl TtyOutput {
         state: &mut State,
         pointer: &PointerConfig,
     ) -> Result<(i32, i32)> {
-        let cursors = Cursors::new(pointer)?;
-        for (name, value) in [
-            ("touchpad_acceleration", pointer.touchpad_acceleration),
-            ("mouse_acceleration", pointer.mouse_acceleration),
-        ] {
-            if !value.is_finite() || !(-1.0..=1.0).contains(&value) {
-                return Err(anyhow!("pointer.{name} must be between -1.0 and 1.0"));
-            }
-        }
-        let touchpad_acceleration = pointer.touchpad_acceleration;
-        let mouse_acceleration = pointer.mouse_acceleration;
+        let pointer = Pointer::new(pointer)?;
         let (mut session, session_notifier) =
             LibSeatSession::new().context("create libseat session for TTY output")?;
         let seat_name = session.seat();
@@ -140,7 +131,6 @@ impl TtyOutput {
             render_formats,
         );
 
-        state.enable_software_cursor();
         let output = Self::create_output(state, &connector, drm_mode);
         let drm_output = output_manager
             .initialize_output::<_, OutputElement>(
@@ -160,7 +150,7 @@ impl TtyOutput {
             output_manager,
             drm_output,
             renderer,
-            cursors,
+            pointer,
             output: output.clone(),
             crtc,
             frame_pending: false,
@@ -170,6 +160,10 @@ impl TtyOutput {
         }));
         let loop_handle = event_loop.handle();
 
+        let cursor_backend = Rc::clone(&backend);
+        state.enable_software_cursor(move |settings| {
+            cursor_backend.borrow_mut().pointer.reload(settings)
+        });
         let redraw_backend = Rc::clone(&backend);
         let redraw_handle = loop_handle.clone();
         state.set_redraw_requester(Rc::new(move |_| {
@@ -186,35 +180,17 @@ impl TtyOutput {
             .map_err(|_| anyhow!("assign libinput to seat {seat_name}"))?;
         let input_backend = LibinputInputBackend::new(libinput.clone());
         let mut switch_session = session.clone();
+        let devices = Rc::clone(&backend);
         event_loop
             .handle()
             .insert_source(input_backend, move |mut event, _, state| {
-                if let smithay::backend::input::InputEvent::DeviceAdded { device } = &mut event {
-                    use smithay::reexports::input::{DeviceCapability, ScrollMethod};
-                    let touchpad = device.config_tap_finger_count() > 0
-                        || device
-                            .config_scroll_methods()
-                            .contains(&ScrollMethod::TwoFinger);
-                    if device.has_capability(DeviceCapability::Pointer)
-                        && device.config_accel_is_available()
-                    {
-                        let _ = device.config_accel_set_speed(if touchpad {
-                            touchpad_acceleration
-                        } else {
-                            mouse_acceleration
-                        });
+                use smithay::backend::input::InputEvent;
+                match &mut event {
+                    InputEvent::DeviceAdded { device } => devices.borrow_mut().pointer.add(device),
+                    InputEvent::DeviceRemoved { device } => {
+                        devices.borrow_mut().pointer.remove(device)
                     }
-                    if device.config_tap_finger_count() > 0 {
-                        let _ = device.config_tap_set_enabled(true);
-                    }
-                    if device
-                        .config_scroll_methods()
-                        .contains(&smithay::reexports::input::ScrollMethod::TwoFinger)
-                    {
-                        let _ = device.config_scroll_set_method(
-                            smithay::reexports::input::ScrollMethod::TwoFinger,
-                        );
-                    }
+                    _ => {}
                 }
                 if let Some(vt) = state.process_tty_input_event(event)
                     && let Err(error) = switch_session.change_vt(i32::from(vt))
@@ -475,7 +451,7 @@ impl TtyBackend {
                         CursorImageStatus::Named(icon) => icon,
                         _ => smithay::input::pointer::CursorIcon::Default,
                     };
-                    let cursor = self.cursors.image(icon);
+                    let cursor = self.pointer.cursors.image(icon);
                     let source = smithay::utils::Rectangle::from_size(
                         (
                             f64::from(cursor.source_size.0),

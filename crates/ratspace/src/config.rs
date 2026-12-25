@@ -19,7 +19,6 @@ pub(crate) struct Config {
     pub(crate) keyboard: KeyboardConfig,
     /// Cursor theme and libinput acceleration settings for TTY sessions.
     #[serde(default)]
-    #[cfg_attr(not(feature = "tty"), allow(dead_code))]
     pub(crate) pointer: PointerConfig,
     /// Environment variables passed to shell processes.
     #[serde(default)]
@@ -78,9 +77,8 @@ impl Default for BarConfig {
 }
 
 /// Cursor and pointer settings for the TTY backend.
-#[derive(Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq)]
 #[serde(default)]
-#[cfg_attr(not(feature = "tty"), allow(dead_code))]
 pub(crate) struct PointerConfig {
     /// Cursor theme; defaults to XCURSOR_THEME or the system default.
     pub(crate) cursor_theme: Option<String>,

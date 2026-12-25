@@ -36,12 +36,18 @@ impl State {
             Some(renderer)
         };
 
-        if config.bar.command != self.bar_command {
-            let provider = if !self.host.headless || self.attachment.is_some() {
-                bar::StatusSource::start(handle, &config.bar.command)?
-            } else {
-                None
-            };
+        let bar_changed = config.bar.command != self.bar_command;
+        let provider = if bar_changed && (!self.host.headless || self.attachment.is_some()) {
+            bar::StatusSource::start(handle, &config.bar.command)?
+        } else {
+            None
+        };
+        if let Some(reload) = &self.tty_pointer {
+            reload(&config.pointer)?;
+        } else {
+            self.reload_viewer_pointer()?;
+        }
+        if bar_changed {
             self.status_provider = provider;
             self.status_blocks.clear();
             self.status_ready_at = None;

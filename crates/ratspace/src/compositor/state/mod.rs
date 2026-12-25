@@ -70,6 +70,8 @@ pub(crate) use self::windows::PaneWindowRenderElement;
 
 pub(crate) type DmabufImporter = Rc<dyn Fn(&Dmabuf) -> bool>;
 
+type PointerReload = Box<dyn Fn(&crate::config::PointerConfig) -> Result<()>>;
+
 const TAB_SWITCH_DURATION: Duration = Duration::from_millis(220);
 const SPLASH_DURATION: Duration = Duration::from_secs(2);
 const SPLASH_FADE_DURATION: Duration = Duration::from_millis(300);
@@ -138,7 +140,8 @@ pub(crate) struct State {
     window_fade: Option<WindowFade>,
     /// Most recent pointer position in output logical coordinates.
     pointer_location: Option<(f64, f64)>,
-    software_cursor: bool,
+    /// Only direct outputs draw a software cursor and own libinput devices.
+    tty_pointer: Option<PointerReload>,
     cursor_image: smithay::input::pointer::CursorImageStatus,
     terminal_scroll: (Option<PaneId>, f64),
     tab_swipe: touchpad::TabSwipe,
@@ -402,7 +405,7 @@ impl State {
             terminal_visible_panes: HashSet::new(),
             window_fade: None,
             pointer_location: None,
-            software_cursor: false,
+            tty_pointer: None,
             cursor_image: smithay::input::pointer::CursorImageStatus::default_named(),
             terminal_scroll: (None, 0.0),
             tab_swipe: touchpad::TabSwipe::default(),
@@ -468,13 +471,15 @@ impl State {
     ) -> Result<()> {
         self.output_size = (width.max(1), height.max(1));
         if let Some(viewer) = &mut self.viewer {
-            if let Err(error) = viewer.resize(self.output_size, scale_factor) {
+            if let Err(error) =
+                viewer.resize(self.output_size, scale_factor, self.tty_pointer.is_some())
+            {
                 if self.terminal_renderer.is_none() {
                     return Err(error);
                 }
                 self.close_output();
             }
-            if self.software_cursor && self.pointer_location.is_none() {
+            if self.tty_pointer.is_some() && self.pointer_location.is_none() {
                 // A previous viewer may have left a different keyboard lock state.
                 let caps = self
                     .seat
@@ -483,7 +488,7 @@ impl State {
                 self.forward(crate::session::wire::Request::CapsLock(caps));
             }
         }
-        if self.software_cursor && self.pointer_location.is_none() {
+        if self.tty_pointer.is_some() && self.pointer_location.is_none() {
             self.pointer_location = Some((
                 f64::from(width.max(1)) / 2.0 / scale_factor,
                 f64::from(height.max(1)) / 2.0 / scale_factor,
@@ -571,8 +576,11 @@ impl State {
     }
 
     #[cfg(feature = "tty")]
-    pub(crate) fn enable_software_cursor(&mut self) {
-        self.software_cursor = true;
+    pub(crate) fn enable_software_cursor(
+        &mut self,
+        reload: impl Fn(&crate::config::PointerConfig) -> Result<()> + 'static,
+    ) {
+        self.tty_pointer = Some(Box::new(reload));
     }
 
     pub(crate) fn space_resize_cursor(&self) -> bool {
@@ -618,7 +626,7 @@ impl State {
 
     fn set_pointer_location(&mut self, location: (f64, f64)) -> (f64, f64) {
         let old = self.pointer_location.replace(location);
-        if (self.software_cursor
+        if (self.tty_pointer.is_some()
             || matches!(
                 self.cursor_image,
                 smithay::input::pointer::CursorImageStatus::Surface(_)

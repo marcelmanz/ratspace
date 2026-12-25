@@ -65,6 +65,22 @@ impl Config {
                 "{key} must be between 1 and 256"
             );
         }
+        // The session host also validates settings for a connected TTY viewer.
+        for (name, speed) in [
+            ("touchpad_acceleration", self.pointer.touchpad_acceleration),
+            ("mouse_acceleration", self.pointer.mouse_acceleration),
+        ] {
+            anyhow::ensure!(
+                (-1.0..=1.0).contains(&speed),
+                "pointer.{name} must be between -1.0 and 1.0"
+            );
+        }
+        if let Some(size) = self.pointer.cursor_size {
+            anyhow::ensure!(
+                (8..=256).contains(&size),
+                "pointer.cursor_size must be between 8 and 256"
+            );
+        }
         for (name, value) in &self.env {
             anyhow::ensure!(
                 !name.is_empty() && !name.contains(['=', '\0']) && !value.contains('\0'),
