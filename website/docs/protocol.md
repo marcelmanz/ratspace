@@ -18,11 +18,6 @@ overrides `RATSPACE_SOCKET` and ignores the inherited pane ID. Otherwise the
 CLI uses `RATSPACE_SOCKET` or discovers a single workspace in
 `$XDG_RUNTIME_DIR` or `/tmp`.
 
-For scripts, `ratspace --headless --json` writes one line to stdout when
-the workspace is ready. It contains `pid`, `socket`, `wayland_display`, `width`
-and `height`. Pass `socket` to the CLI or connect to it directly. Wayland
-clients can use the absolute `wayland_display` path as `WAYLAND_DISPLAY`.
-
 > Keep the socket private. Anyone with access can read screens, send input
 > and run commands as your user.
 
@@ -37,40 +32,9 @@ The reply echoes the ID and includes either `result` or `error` with `code`
 and `message`. Only [event subscriptions](#events) keep the connection open.
 Ratspace doesn't accept batches or client notifications.
 
-## Named sessions
-
-Start the first session with [`ratspace open work --json`](sessions.md).
-Connect to the returned `socket` to manage sessions on the same machine.
-
-| Method | Parameters | Result |
-| --- | --- | --- |
-| `session.list` | None | Running named sessions |
-| `session.get` | None | Connected session or `null` for an unnamed desktop |
-| `session.create` | `name`, optional `size` | New session, or an error if the name is taken |
-| `session.open` | `name`, optional `size` | Running session, restored desktop or new session |
-| `session.save` | None | Flush the connected session to disk and return `{"saved":"work"}` |
-| `session.saved` | None | Array of names with checkpoints, including live sessions |
-| `session.forget` | `name` | Remove a stopped session's checkpoint and return `{"forgotten":"work"}` |
-| `session.switch` | `name` of a running session | `{"switching":"docs"}` once the destination accepts the connection and the handoff is requested |
-| `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
-| `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
-| `session.delete` | `name` and expected `attached` boolean of the connected session | Deletes the checkpoint and shuts down the session. Returns `{"deleted":"work"}` |
-
-Session records contain `name`, `pid`, `socket`, `wayland_display`, `width`, `height`
-and `attached`. The size follows the viewer. Names are case-sensitive and use 1 to 32 ASCII letters, digits,
-dots, underscores or hyphens, starting with a letter or digit. Pass `size`
-as a string such as `"1280x720"`. It applies when starting or restoring a host.
-
-Send `session.switch` to the desktop you are viewing. If the destination
-is missing or already has a viewer, the current session stays attached.
-The API socket still addresses the original desktop after a switch.
-
-To switch to a [saved desktop](sessions.md#restore-after-a-restart), call
-`session.open` first. Each new host gets fresh sockets, even when reusing a name.
-`session.stop` replies before shutdown. The CLI waits for cleanup.
-For permanent deletion, confirm with the user and send `session.delete` to the
-specific socket you inspected. It rejects a change in attachment status.
-Use `session.forget` for a stopped session.
+For a temporary [headless desktop](sessions.md#run-without-a-display), run
+`ratspace --headless --json`. The first line contains `pid`, `socket`,
+`wayland_display`, `width` and `height`. Use `wayland_display` as `WAYLAND_DISPLAY` for apps.
 
 ## Workspace
 
@@ -92,11 +56,10 @@ works for `tab.focus`. Raw API calls don't read the caller's environment.
 | `timeline.list` | Optional pane `id` | Recent events, newest first |
 | `events.subscribe` | None | Snapshot and live updates |
 
-In a named session, the snapshot includes its name in `session`.
-The `output` object gives `width` and `height` in pixels. For a named session,
-`headless` stays true because the compositor owns a virtual output.
-`output.attached` tracks the viewer. Attach, detach and resize changes appear
-in the workspace event stream.
+Snapshots include `output.width` and `output.height` in pixels. Named sessions
+also include the name in `session`. Check `output.attached` for a connected
+viewer, since `output.headless` stays true in named sessions.
+
 A filtered snapshot contains only the requested pane, its tab and its apps.
 A closed pane returns empty lists. If focus fails with `-32000`, exit Move
 or Resize mode or wait for the drag or view transition to finish, then retry.
@@ -232,6 +195,35 @@ snapshot and a `changes` array. Here's one entry from a layout change.
 Changes cover workspaces, tabs, panes and apps. Updates name the changed
 fields. Snapshots exclude screen text. Changes within about 50 ms may merge.
 Reconnect after a disconnect for a fresh snapshot. There's no replay.
+
+## Named sessions
+
+Run [`ratspace open work --json`](sessions.md) and connect to the returned `socket`.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `session.list` | None | Running named sessions |
+| `session.get` | None | Connected session or `null` for an unnamed desktop |
+| `session.create` | `name`, optional `size` | New session, or an error if the name is taken |
+| `session.open` | `name`, optional `size` | Running session, restored desktop or new session |
+| `session.save` | None | Save the layout and return `{"saved":"work"}` |
+| `session.saved` | None | Array of names with checkpoints, including live sessions |
+| `session.forget` | `name` | Remove a stopped session's checkpoint and return `{"forgotten":"work"}` |
+| `session.switch` | `name` of a running session | `{"switching":"docs"}` once the target accepts the connection |
+| `session.detach` | None | `{"detached":true}` if a viewer disconnected, otherwise `{"detached":false}` |
+| `session.stop` | `name` of the connected session | Acknowledges shutdown with `{"stopping":"work"}` |
+| `session.delete` | `name` and expected `attached` boolean of the connected session | Stop the session, delete its layout and return `{"deleted":"work"}` |
+
+Session records include `name`, `pid`, `socket`, `wayland_display`, `width`, `height`
+and `attached`. Names are case-sensitive. Use 1 to 32 ASCII letters, digits,
+dots, underscores or hyphens, starting with a letter or digit. Pass `size`
+as a string such as `"1280x720"` when creating or restoring a session.
+
+- **Switch** from the current desktop to a running session without a viewer.
+  Call `session.open` first for a saved layout. The socket still controls the original desktop.
+- **Stop** replies before shutdown. A restarted session gets a new socket.
+- **Delete** only after confirmation. Use the socket you inspected and its
+  `attached` value. A mismatch cancels deletion. For stopped sessions, use `session.forget`.
 
 ## Display protocol
 

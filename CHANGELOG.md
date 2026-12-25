@@ -8,8 +8,8 @@
 - **[Headless mode](https://ratspace.io/docs/sessions.html#run-without-a-display)** runs desktops without a display. On a [Linux console](https://ratspace.io/docs/#run-ratspace), plain `ratspace` now detects TTY mode automatically.
 - **[Super is the new default leader](https://ratspace.io/docs/#configuration)** across all modes. Existing leader settings still take precedence.
 - **[Window grouping](https://ratspace.io/docs/api.html#group-windows-by-tab)** lets you move a pane to another tab with `Super+Shift` and a number from 1 to 9, script tab layouts or group apps automatically by Wayland app ID.
-- **[Graphical apps](https://ratspace.io/docs/#graphical-apps)** now open child dialogs in linked panes. Firefox extension popups stay inside the browser and Electron apps like Discord detect Wayland.
-- **[Live config reload](https://ratspace.io/docs/sessions.html#reload-settings)** applies edits with `ratspace reload`. Tune [animation timings](https://ratspace.io/docs/#animations) and two-finger scrolling without restarting.
+- **Graphical apps** now open child dialogs in linked panes. Firefox extension popups stay inside the browser and Electron apps like Discord detect Wayland.
+- **[Live config reload](https://ratspace.io/docs/#configuration)** applies edits with `ratspace reload`. Tune [animation timings](https://ratspace.io/docs/#animations) and two-finger scrolling without restarting.
 - The **[component picker](https://ratspace.io/docs/components.html#open-a-component)** supports `hjkl` and `/` search. Built-ins launch from any directory and [connections](https://ratspace.io/docs/components.html#connect-panes) light up as data moves.
 - **Rendering** is faster for terminal text and the Space starfield. Apps using enhanced keyboard input can distinguish `Shift+Enter` from `Ctrl+Enter`.
 - **[Building Ratspace](https://ratspace.io/docs/#install-ratspace)** now requires Rust 1.101 or newer.

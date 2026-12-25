@@ -28,17 +28,12 @@ cargo install --git https://github.com/orhun/ratspace --features tty ratspace
 
 ## Run Ratspace
 
-Run `ratspace` from your desktop or a Linux virtual console. It opens a window
-on Wayland or X11 and automatically uses direct output on a console.
-Use `ratspace --tty` to force direct output. Both console options require the `tty` feature.
-
-Start a [named session](sessions.md) with `ratspace open work`. Run the same
-command to reconnect after closing the window or restore your layout after a reboot.
+Run `ratspace` on your desktop or from a Linux console (TTY).
+Use [`ratspace open work`](sessions.md) to keep your programs running when you close the window.
 
 ## Try it out
 
-The default [leader key](#configuration) is <kbd>Super</kbd> (the Windows key).
-If you changed it, use your own leader for these shortcuts.
+Hold <kbd>Super</kbd> (the Windows key) for shortcuts. You can [change this key](#key-bindings).
 
 1. Run `firefox`. Press <kbd>Super</kbd>+<kbd>Enter</kbd> to switch between Firefox and its shell.
 2. Split with <kbd>Super</kbd>+<kbd>N</kbd>. Move between panes with <kbd>Super</kbd>+<kbd>H</kbd> and <kbd>Super</kbd>+<kbd>L</kbd>.
@@ -51,20 +46,10 @@ If you changed it, use your own leader for these shortcuts.
 
 </div>
 
-### Graphical apps
-
-Menus and extension panels stay inside the app. A file chooser that the app
-opens as a child window gets its own pane. In Space, a line connects the two.
-
-If Discord asks for an X server, try `discord --ozone-platform=wayland` in a new terminal.
-
 ## Configuration
 
-Ratspace reads `~/.config/ratspace/ratspace.toml`. If it's missing, Ratspace checks
-`/etc/xdg/ratspace/ratspace.toml`. You can change these locations with
-`XDG_CONFIG_HOME` and `XDG_CONFIG_DIRS`. Missing settings use built-in defaults.
-
-Download the [default config](../../crates/ratspace/config/ratspace.toml) if you don't have one yet.
+Edit `~/.config/ratspace/ratspace.toml` and run `ratspace reload` to apply changes.
+If you don't have a config yet, download the [default config](../../crates/ratspace/config/ratspace.toml).
 
 ```sh
 config="${XDG_CONFIG_HOME:-$HOME/.config}/ratspace/ratspace.toml"
@@ -72,37 +57,10 @@ test -e "$config" || curl -fsSL --create-dirs --remove-on-error \
   https://ratspace.io/ratspace.toml -o "$config"
 ```
 
-Each mode has its own `leader` under `[bindings.multiplexer]`, `[bindings.space]`,
-`[bindings.move]` and `[bindings.resize]`. To switch an existing config to
-<kbd>Super</kbd>, set `leader = "super"` in each section or remove the `leader` lines.
-
-After editing the file, run `ratspace reload` in a Ratspace terminal. Your programs
-keep running. If a setting is invalid, Ratspace reports the error and keeps the
-previous settings. Changes to `[env]` apply to new panes. On a TTY, the viewer
-also reloads its local `[pointer]` settings.
-
-Set `touchpad_scroll_speed` under `[pointer]` to adjust two-finger scrolling in
-terminals, components, apps and Space. The default is `1.5`. Try `2.0` for faster scrolling.
-
-### Animations
-
-Set transition times in milliseconds under `[compositor.animations]`. Use `0`
-to skip a transition or `enabled = false` to turn off all compositor animations.
-
-```toml
-[compositor.animations]
-tab_ms = 140
-space_ms = 180
-camera_ms = 0
-```
-
-The [default config](../../crates/ratspace/config/ratspace.toml) also lists timings
-for pane layouts, opening and closing panes in Space, app fades, the bar and
-component connections. Run `ratspace reload` to try your changes.
-
 ### Key bindings
 
-Hold <kbd>Super</kbd> and press a key.
+Hold <kbd>Super</kbd> and press a key. To use a different key, change `leader`
+under `[bindings.multiplexer]` and in any other modes you use.
 
 | Key | Action |
 | --- | --- |
@@ -111,24 +69,20 @@ Hold <kbd>Super</kbd> and press a key.
 | <kbd>M</kbd> / <kbd>R</kbd> | Move or resize a pane |
 | <kbd>T</kbd> / <kbd>X</kbd> | Open or close a tab |
 | <kbd>1</kbd> to <kbd>9</kbd> | Switch to a tab or create it |
-| <kbd>Shift</kbd> + <kbd>1</kbd> to <kbd>9</kbd> | Move the focused pane to an existing or new tab and follow it |
+| <kbd>Shift</kbd> + <kbd>1</kbd> to <kbd>9</kbd> | [Move the pane to a tab](api.md#group-windows-by-tab) and follow it |
 | <kbd>Enter</kbd> | Switch between an app and its shell |
 | <kbd>W</kbd> | Close the app window |
 | <kbd>C</kbd> | Open the [component picker](components.md#open-a-component) |
 | <kbd>Space</kbd> | Enter or leave Space |
-| <kbd>D</kbd> | Detach from a named session |
+| <kbd>D</kbd> | Detach from a [named session](sessions.md) |
 
 When moving or resizing, use the arrow keys and press <kbd>Enter</kbd> to finish.
 
-You can also [group windows by tab](api.md#group-windows-by-tab) from scripts or set rules for new apps.
-
 ### Status bar
 
-Hold <kbd>Super</kbd>+<kbd>Shift</kbd> for the status bar or <kbd>Super</kbd> for tab numbers.
-Install [i3status](https://i3wm.org/docs/i3status.html) for the default bar,
-or use any command that speaks the [i3bar protocol](https://i3wm.org/docs/i3bar-protocol.html).
-
-To show a smaller bar at the bottom, edit `[bar]` in `ratspace.toml`.
+Hold <kbd>Super</kbd> for tab numbers or <kbd>Super</kbd>+<kbd>Shift</kbd> for the full bar.
+Install [i3status](https://i3wm.org/docs/i3status.html) or use any command that speaks
+the [i3bar protocol](https://i3wm.org/docs/i3bar-protocol.html). This example moves the bar to the bottom.
 
 ```toml
 [bar]
@@ -136,3 +90,9 @@ command = ["i3status"]
 position = "bottom"
 font_size = 18.0
 ```
+
+### Animations
+
+Set durations in milliseconds under `[compositor.animations]`. For example,
+`tab_ms = 140` speeds up tab switches. Use `0` to skip a transition or
+`enabled = false` to turn off compositor animations.

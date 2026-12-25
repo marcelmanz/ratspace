@@ -1,111 +1,69 @@
 # Sessions
 
-A named session keeps your terminals, graphical apps and components running
-when you close the Ratspace window. Open one from a desktop or a Linux console.
+Start a named desktop from a terminal or Linux console.
 
 ```sh
 ratspace open work
 ```
 
-Start an app, split a pane or arrange your panes in Space. Press
-<kbd>Super</kbd>+<kbd>D</kbd> to detach. To return to the same desktop, run
+Press <kbd>Super</kbd>+<kbd>D</kbd> or close the window to detach. Your terminals,
+graphical apps and components keep running. Run `ratspace open work` again to
+return. Only one window or console can show a session at a time.
 
-```sh
-ratspace attach work
-```
-
-Use `ratspace open work` every time. It finds the running session, restores a
-saved desktop or creates one. `attach` only connects to a running session.
-Leave out the name to pick from a list.
+`ratspace attach work` connects only to a running session.
+Plain `ratspace` starts a temporary desktop that ends when you close the window.
 
 ## Switch sessions
 
-Press <kbd>Super</kbd>+<kbd>C</kbd> and choose **Sessions**.
-Select a **Detached** or **Saved** session with <kbd>↑</kbd> and <kbd>↓</kbd> or
-<kbd>j</kbd> and <kbd>k</kbd>. Press <kbd>Enter</kbd> to switch, or click a row.
-Press <kbd>n</kbd> to name a new session or <kbd>Esc</kbd> to cancel.
+Press <kbd>Super</kbd>+<kbd>C</kbd> and choose **Sessions**, or run `ratspace open`
+without a name. Select a session and press <kbd>Enter</kbd> to switch.
 
-[![The Sessions component with a running desktop and saved workspaces](../components/sessions.png)](../components/sessions.png)
+[![Sessions with running and saved desktops](../components/sessions.png)](../components/sessions.png)
 
-Switching keeps the same window or console. The session you leave keeps
-running. If you started with plain `ratspace`, detaching from the named
-session takes you back to your original desktop.
-
-## Reload settings
-
-Highlight a running session and press <kbd>r</kbd> in **Sessions**, `ratspace open`
-or `ratspace attach`. You can also run `ratspace -s work reload` from any terminal.
-The desktop applies your [config](./#configuration) without switching
-sessions or restarting programs.
-
-## Delete a session
-
-Highlight a session in the Sessions component, `ratspace open` or `ratspace attach`.
-Press <kbd>d</kbd> and confirm with <kbd>y</kbd>. Cancel with <kbd>n</kbd> or <kbd>Esc</kbd>.
-
-Deleting a session stops its running programs and removes its saved layout.
-Your project files stay on disk.
+Press <kbd>r</kbd> to reload a running session's [configuration](./#configuration).
+In the Sessions component, press <kbd>n</kbd> to create a session.
 
 ## Restore after a restart
 
-Ratspace saves named desktops automatically as you work. Try stopping one
-from another terminal and opening it again.
+After a reboot or `ratspace session stop work`, run `ratspace open work`.
+Ratspace restores your tabs, pane layout, Space positions and component
+connections. Each terminal starts a fresh shell in its previous directory.
 
-```sh
-ratspace session stop work
-ratspace open work
-```
-
-Your tabs, splits, floating panes, font sizes, Space positions and component
-connections return. Each terminal starts a fresh shell in its previous directory.
-If a directory disappeared, the shell opens in your home directory.
-
-**Detach** to keep programs running. A reboot or `session stop` ends them.
-Reopen graphical apps from their terminals. Unsaved edits, shell variables
-and scrollback won't return.
+Reopen graphical apps manually. Unsaved edits and scrollback don't survive a restart.
 
 ### Resume a command
 
-Ratspace offers to resume Codex and Claude Code in their panes. If it can't
-identify a single conversation, the agent opens its own session picker.
-For another command, opt in when you start it.
+Ratspace offers to resume Codex and Claude Code. To get the same prompt for
+another command, start it with `--resume`.
 
 ```sh
 ratspace -s work run --resume --label server -- npm run dev
 ```
 
-After a restart, review the command and press <kbd>y</kbd> then <kbd>Enter</kbd>
-to run it. Press <kbd>Enter</kbd> alone for a shell. Built-in components reopen
-automatically. Custom components ask before launching.
-
-Ratspace saves the arguments you pass with `--resume` in plain text. Keep secrets
-out of them. Checkpoints live in `$XDG_STATE_HOME/ratspace/sessions/`, usually
-`~/.local/state/ratspace/sessions/`.
+Press <kbd>y</kbd> then <kbd>Enter</kbd> to run it again, or <kbd>Enter</kbd>
+alone for a shell. Ratspace saves arguments in plain text, so keep secrets out of them.
 
 ## Manage sessions
 
 | To | Run |
 | --- | --- |
-| See which sessions have a viewer | `ratspace session list` |
-| Find a session's sockets and process ID | `ratspace session inspect work --json` |
-| List panes in a session | `ratspace -s work pane list` |
-| Switch the viewer from work to docs | `ratspace -s work switch docs` |
-| Disconnect the current viewer | `ratspace detach work` |
-| Save the layout immediately | `ratspace session save work` |
-| List saved desktops | `ratspace session saved` |
-| Delete a stopped desktop's checkpoint | `ratspace session forget work` |
-| Save the layout and close all apps | `ratspace session stop work` |
+| List running sessions | `ratspace session list` |
+| List saved layouts | `ratspace session saved` |
+| Reload a session's settings | `ratspace -s work reload` |
+| Switch from work to docs | `ratspace -s work switch docs` |
+| Detach and leave programs running | `ratspace detach work` |
+| Stop programs and save the layout | `ratspace session stop work` |
 
-One viewer can attach at a time, on the same machine. The desktop resizes to
-fit the viewer and keeps its last size while detached. On a virtual console,
-Ratspace uses direct output if built with the `tty` feature.
+Run `ratspace session --help` for more commands.
 
-Inside a session, `ratspace detach` works without a name. If you have a custom
-`[bindings.multiplexer]` key list, add `{ key = "d", action = "Detach" }` to it.
+### Delete a session
+
+Select a session in the picker, press <kbd>d</kbd> and confirm with <kbd>y</kbd>.
+This stops its programs and deletes the saved layout. Your project files stay on disk.
 
 ## Run without a display
 
-Start a build in the background and check it from another shell.
+Start a build in the background and read its output from the [CLI](api.md).
 
 ```sh
 ratspace open work --headless
@@ -114,26 +72,4 @@ ratspace -s work wait build
 ratspace -s work capture -b build
 ```
 
-`open` also stays in the background with `--json` or when no display or console
-is available. To require a fresh session, use
-`ratspace session create docs --size 1280x720`. This requires an unused name.
-New sessions default to 1920x1080. Restored sessions reuse their last size.
-Graphical apps need Wayland shared-memory support. While a named session is
-detached, Ratspace limits Wayland frame callbacks to 10 per second. Terminals
-and the API stay responsive.
-
-To supervise the compositor yourself, run `ratspace --headless --session work`
-in the foreground. Omit `--session work` for a temporary workspace you control
-through the [CLI](api.md) or [API](protocol.md). Use the printed
-`RATSPACE_SOCKET` to target it. Press <kbd>Ctrl</kbd>+<kbd>C</kbd> to stop it.
-
-## Session lifetime
-
-Closing the last pane brings you back to the splash screen. Press
-<kbd>Enter</kbd> to start a new shell. A plain `ratspace` launch exits when
-you close its window and doesn't save a checkpoint.
-
-With a systemd user manager and `systemd-run`, Ratspace starts a user scope.
-To keep it running after your last logout, enable lingering with
-`loginctl enable-linger "$USER"`. Elsewhere, logout behavior depends on your
-login manager.
+Use `ratspace attach work` to view the desktop later on the same machine.

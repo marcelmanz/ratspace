@@ -1,25 +1,16 @@
 # Components
 
 Components are interactive panes. For example, you can connect Explorer to
-Preview to read files as you browse a project. All built-in components ship in
-the `ratspace` binary. You can launch them from any directory.
+Preview to read files as you browse a project. Built-in components ship with Ratspace.
 
 <div class="component-grid">
 <section>
 
 ## Open a component
 
-Press <kbd>Super</kbd>+<kbd>C</kbd> to open the picker for the focused pane. Use <kbd>j</kbd> and <kbd>k</kbd>
-to move down and up. Press <kbd>l</kbd> or <kbd>Enter</kbd> to open the selection, or click
-a result. The selected component replaces the picker. Press <kbd>h</kbd> or <kbd>Esc</kbd>
-to close the picker without opening a component.
-
-Press <kbd>/</kbd> to search by name or description. Use <kbd>Tab</kbd> to move through
-matches and <kbd>Enter</kbd> to open one. <kbd>Esc</kbd> clears the search and returns to
-navigation with the same component highlighted. Customize the shortcut under
-`[bindings.multiplexer]` with `action = "ToggleComponent", component = "picker"`.
-
-The component opens beside your program, which keeps running.
+Press <kbd>Super</kbd>+<kbd>C</kbd> to open the picker. Search with <kbd>/</kbd>
+or browse with <kbd>j</kbd> and <kbd>k</kbd>. Press <kbd>Enter</kbd> or click a
+component to open it beside the focused pane.
 
 </section>
 
@@ -136,10 +127,8 @@ Press <kbd>r</kbd> to refresh the list.
 
 [![Sessions showing live and saved desktops](../components/sessions.png)](../components/sessions.png)
 
-Switch [local sessions](sessions.md#switch-sessions) in the same window or console.
-Click a detached session to resume it or a saved one to restore its layout.
-Press <kbd>n</kbd> to create a session or <kbd>d</kbd> to [delete one](sessions.md#delete-a-session).
-You can also open the switcher with `ratspace component run sessions`.
+[Switch sessions](sessions.md#switch-sessions) without opening another window.
+Choose a detached desktop to reconnect or a saved one to restore its layout.
 
 ## Create a component
 
