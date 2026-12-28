@@ -292,6 +292,19 @@ impl State {
         Ok(())
     }
 
+    pub(super) fn floating_panes_above(&self, pane: PaneId) -> Vec<PaneId> {
+        let Some(multiplexer) = &self.multiplexer else {
+            return Vec::new();
+        };
+        self.pane_arrangement()
+            .into_iter()
+            .map(|(id, _)| id)
+            .skip_while(|id| *id != pane)
+            .skip(1)
+            .filter(|id| multiplexer.pane_is_floating(*id))
+            .collect()
+    }
+
     pub(super) fn pane_arrangement(&self) -> Vec<(PaneId, Rect)> {
         if self.multiplexer.is_none() {
             return Vec::new();

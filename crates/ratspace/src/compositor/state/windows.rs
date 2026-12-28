@@ -361,6 +361,22 @@ impl State {
                     }
                 }
             }
+            if !previous_tab && !self.space.visible {
+                for id in self.floating_panes_above(pane_id) {
+                    if self.focused_window_for_pane(id).is_some() {
+                        continue;
+                    }
+                    let Some((location, size)) = self.pane_bounds(id) else {
+                        continue;
+                    };
+                    let location = Point::<i32, Logical>::from(location);
+                    let rect = Rectangle::new(
+                        location.to_physical_precise_round(scale),
+                        size.to_physical_precise_round(scale),
+                    );
+                    visible = Rectangle::subtract_rects_many_in_place(visible, [rect]);
+                }
+            }
             for region in visible {
                 let app_elements = constrain_as_render_elements::<
                     R,

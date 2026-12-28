@@ -727,6 +727,14 @@ impl TerminalRenderer {
         self.renderer.resize(width, height);
     }
 
+    fn clear_area(&mut self, area: Rect) {
+        self.renderer
+            .cover_edges(area.x.into(), area.y.into(), area.width, area.height);
+        for pos in area.intersection(self.cells.area).positions() {
+            self.cells[pos].reset();
+        }
+    }
+
     /// Combines pane screens into one output buffer and repaints changed cells.
     pub(super) fn draw_panes(
         &mut self,
@@ -747,32 +755,20 @@ impl TerminalRenderer {
                 connectors::join_tiled(self, panes, floating_panes, hidden_panes);
             }
             for &(id, pane, frame) in panes {
-                if floating_panes.contains(&id) != floating || hidden_panes.contains(&id) {
+                if floating_panes.contains(&id) != floating {
                     continue;
                 }
+                let hidden = hidden_panes.contains(&id);
                 // Tiled panes already have a clear buffer. Only floating panes
                 // can inherit text and styles from a pane underneath.
-                if floating {
-                    for pos in frame.intersection(area).positions() {
-                        self.cells[pos].reset();
-                    }
+                if floating || hidden {
+                    self.clear_area(frame);
+                }
+                if hidden {
+                    continue;
                 }
                 self.draw_grid_pane(id, pane, frame, cursor_pane)?;
                 self.draw_grid_frame(pane, frame, id == active_pane, Some(id) == grabbed_pane);
-            }
-        }
-        // Clear covered cells before resolving the palette once for the complete scene.
-        for (id, _, frame) in panes {
-            if hidden_panes.contains(id) {
-                self.renderer.cover_edges(
-                    frame.x.into(),
-                    frame.y.into(),
-                    frame.width,
-                    frame.height,
-                );
-                for pos in frame.intersection(area).positions() {
-                    self.cells[pos].reset();
-                }
             }
         }
         let changed_rows: Vec<_> = (0..area.height).collect();
