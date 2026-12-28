@@ -22,12 +22,14 @@ pub(super) fn decode(selection: &[u8], data: Kept<'_>) -> Option<Copied> {
     if data.cut {
         return Some(Copied::TooLarge);
     }
-    let engine = if data.bytes.ends_with(b"=") {
+    let mut encoded = data.bytes.to_vec();
+    encoded.retain(|byte| !byte.is_ascii_whitespace());
+    let engine = if encoded.ends_with(b"=") {
         STANDARD
     } else {
         STANDARD_NO_PAD
     };
-    let decoded = engine.decode(data.bytes).ok()?;
+    let decoded = engine.decode(encoded).ok()?;
     let text = String::from_utf8(decoded).ok()?;
     if text.is_empty() {
         return None;

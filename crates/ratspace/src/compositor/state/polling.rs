@@ -181,12 +181,22 @@ impl State {
                         }
                         match copied {
                             Some(Copied::Text(text)) => self.offer_text(text.into()),
-                            Some(Copied::TooLarge) => self.notify(
-                                Kind::Warning,
-                                "Copy too large",
-                                "The clipboard was not changed.",
-                                Some(pane_id),
-                            ),
+                            Some(Copied::TooLarge) => {
+                                let summary = "Copy too large";
+                                let pane = Some(pane_id.external());
+                                let already_warned = self
+                                    .inbox
+                                    .list()
+                                    .any(|notice| notice.summary == summary && notice.pane == pane);
+                                if !already_warned {
+                                    self.notify(
+                                        Kind::Warning,
+                                        summary,
+                                        "The limit is about 48 KiB. The clipboard was not changed.",
+                                        Some(pane_id),
+                                    );
+                                }
+                            }
                             None => {}
                         }
                         if poll_start.elapsed() >= OUTPUT_BUDGET {
