@@ -78,6 +78,7 @@ impl Compositor {
             .launch()?;
             println!("🐀🌌  {}   ·   ratspace attach {}", info.name, info.name);
             state.viewer = Some(state::view::Viewer::connect(&event_loop, &info)?);
+            state.share_host_clipboard();
         }
         state.set_output_size(width, height, scale)?;
         #[cfg(feature = "tty")]

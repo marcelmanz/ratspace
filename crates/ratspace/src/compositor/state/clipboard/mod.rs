@@ -170,9 +170,15 @@ impl State {
         drop(window);
         self.clipboard.backend = Some(backend);
         self.clipboard.worker.install(provider);
-        self.forward(crate::session::wire::Request::Clipboard);
-        self.forward(crate::session::wire::Request::Focus(focused));
         self.clipboard_focus(focused);
+        self.share_host_clipboard();
+    }
+
+    pub(in crate::compositor) fn share_host_clipboard(&mut self) {
+        if let Some(focused) = self.host_clipboard_focus() {
+            self.forward(crate::session::wire::Request::Clipboard);
+            self.forward(crate::session::wire::Request::Focus(focused));
+        }
     }
 
     pub(super) fn notify_history_open_error(&mut self) {
