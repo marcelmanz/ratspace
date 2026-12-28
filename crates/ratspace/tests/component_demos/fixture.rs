@@ -223,6 +223,7 @@ fi
                 "body":"Can you review the expiry fix?", "urgent":false, "expired":false,
                 "pane":null, "window":null, "actions":["Open","Mark as read"]
             }]);
+            let mut imported = json!({"pane-1":"pane-4"});
             for conn in socket.incoming() {
                 let mut stream = conn.unwrap();
                 let mut line = String::new();
@@ -267,6 +268,27 @@ fi
                     ]),
                     "component.emit" => json!({"delivered":1,"dropped":0,"sequence":1}),
                     "app.capture" => json!({"path":"../orbit.png"}),
+                    "workspace.browse" => json!({"generation":"demo","tabs":[
+                        {"id":"tab-1","number":"1","panes":[
+                            {"id":"pane-1","title":"npm run dev","kind":"terminal"},
+                            {"id":"pane-2","title":"server logs","kind":"terminal"}
+                        ]},
+                        {"id":"tab-2","number":"2","panes":[
+                            {"id":"pane-3","title":"cargo test","kind":"terminal"}
+                        ]}
+                    ]}),
+                    "workspace.import" => {
+                        assert_eq!(
+                            req["params"],
+                            json!({"target":"server:work","generation":"demo","pane":"pane-2"})
+                        );
+                        imported["pane-2"] = json!("pane-5");
+                        json!({"panes":1,"tabs":1})
+                    }
+                    "workspace.imports" => json!([
+                        {"target":"server:work","panes":imported,"transport":"p2p","clipboard":true,"connected":true,"forwards":[{"local":3000,"remote":3000}]},
+                        {"target":"staging:build","connected":false,"transport":"ssh","forwards":[]}
+                    ]),
                     "cost.list" => json!({"sessions":[
                         {"pane":"pane-1","session":"Fix expiry","model":"Codex","input_tokens":8419,"output_tokens":541,"usd_micros":240000},
                         {"pane":"pane-1","session":"Add tests","model":"Codex","input_tokens":2578,"output_tokens":320,"usd_micros":110000},

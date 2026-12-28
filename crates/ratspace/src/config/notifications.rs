@@ -169,6 +169,7 @@ impl NotificationConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn editing_preserves_comments_and_other_tables() {
         let settings = NotificationConfig::default();

@@ -7,6 +7,8 @@ mod ports;
 mod recovery;
 #[path = "sessions/snapshots.rs"]
 mod snapshots;
+#[path = "sessions/streams.rs"]
+mod streams;
 #[path = "sessions/viewer.rs"]
 mod viewer;
 
@@ -29,13 +31,7 @@ impl Home {
         Self(tempfile::tempdir_in("/tmp").unwrap())
     }
 
-    fn command(&self, args: &[&str]) -> Command {
-        let mut cmd = self.ratspace();
-        cmd.arg("--json").args(args);
-        cmd
-    }
-
-    fn ratspace(&self) -> Command {
+    fn binary(&self) -> Command {
         let home = self.0.path();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_ratspace"));
         cmd.current_dir(home)
@@ -53,6 +49,12 @@ impl Home {
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
             .env_remove("WAYLAND_DISPLAY")
             .env_remove("DISPLAY");
+        cmd
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let mut cmd = self.binary();
+        cmd.arg("--json").args(args);
         cmd
     }
 
@@ -208,6 +210,74 @@ fn concurrent_open_reuses_one_live_shell_and_component_graph() {
     let replacement = home.run(&["session", "create", "work", "--headless"]);
     assert_ne!(replacement["socket"], info["socket"]);
     assert_eq!(home.run(&["pane", "list"]).as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn cli_lists_are_tables_and_json_stays_structured() {
+    let home = Home::new();
+    home.run(&["session", "create", "work"]);
+    for (command, columns) in [
+        (["session", "list"], "Session Status Size PID"),
+        (["tab", "list"], "Tab Number Layout Panes"),
+        (["pane", "list"], "Pane Tab Title"),
+        (["component", "list"], "Component Description"),
+        (["api", "list"], "Method Description"),
+    ] {
+        let output = home.binary().args(command).output().unwrap();
+        assert!(output.status.success());
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert!(!text.contains('\x1b'));
+        let heading = text.lines().next().unwrap();
+        assert!(
+            heading.split_whitespace().eq(columns.split_whitespace()),
+            "{text}"
+        );
+        assert!(home.run(&command).is_array());
+    }
+}
+
+#[test]
+fn spawn_recovers_an_empty_session_and_uses_the_active_tab() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false");
+    let info = home.run(&["open", "work"]);
+    let snapshot = || home.run(&["workspace", "snapshot"]);
+    home.run(&["close", "pane-1"]);
+    until(|| snapshot()["mode"] == "splash");
+    home.fails(&["spawn", "--tab", "0"]);
+    home.fails(&["spawn", "--cwd", "missing"]);
+    assert_eq!(snapshot()["panes"], json!([]));
+
+    let project = home.0.path().join("project");
+    fs::create_dir(&project).unwrap();
+    let first = home.run(&["-s", "work", "spawn", "--cwd", "project"]);
+    let desktop = snapshot();
+    assert_eq!(desktop["mode"], "multiplexer");
+    assert_eq!(desktop["panes"][0]["id"], first["id"]);
+    assert_eq!(desktop["panes"][0]["focused"], true);
+    assert_eq!(desktop["panes"][0]["command"], Value::Null);
+
+    let cwd = |id: &Value| {
+        let socket = UnixStream::connect(info["socket"].as_str().unwrap()).unwrap();
+        request(socket, "pane.cwd", &json!({"id": id})).unwrap().0
+    };
+    until(|| cwd(&first["id"])["cwd"] == json!(project));
+    let second = home.run(&["spawn"]);
+    until(|| cwd(&second["id"])["cwd"] == json!(project));
+    let desktop = snapshot();
+    assert_eq!(desktop["tabs"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        desktop["tabs"][0]["panes"],
+        json!([first["id"], second["id"]])
+    );
+
+    home.run(&["mode", "space"]);
+    let third = home.run(&["spawn", "--tab", "4"]);
+    let desktop = snapshot();
+    assert_eq!(desktop["mode"], "space");
+    assert_eq!(desktop["tabs"][1]["number"], "4");
+    assert_eq!(desktop["tabs"][1]["panes"], json!([third["id"]]));
+    assert_eq!(desktop["tabs"][1]["focused"], true);
 }
 
 #[test]

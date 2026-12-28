@@ -18,6 +18,13 @@
 <script defer src="https://umami.orhun.dev/script.js" data-website-id="5d2e5489-caa7-475b-92a9-470005d75c2c"></script>
 <script type="module">
     if (document.getElementById('component-picker')) import('{{path_to_root}}../demo/components.js')
+    if (document.querySelector('[data-remote-demo]')) {
+        const style = document.createElement('link')
+        style.rel = 'stylesheet'
+        style.href = '{{path_to_root}}../demo/remotes.css'
+        document.head.append(style)
+        import('{{path_to_root}}../demo/remotes.js')
+    }
     if (document.getElementById('banner-demo')) import('{{path_to_root}}../demo/notifications.js')
     const guide = document.getElementById('walkthrough')
     if (guide) {

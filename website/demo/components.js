@@ -390,3 +390,28 @@ if (target) {
     if (target.matches(':target')) target.scrollIntoView()
   }))
 }
+
+const remoteSteps = {
+  online: [['Enter', 'Expand work', 'tabs'], ['n', 'Add a remote', 'add']],
+  add: [['Escape', 'Cancel', 'online']],
+  tabs: [['Enter', 'Browse Tab 1', 'panes'], ['Escape', 'Collapse session', 'online']],
+  panes: [['ArrowDown', 'Select server logs', 'logs'], ['ArrowUp', 'Select Tab 1', 'tabs']],
+  logs: [['Enter', 'Import server logs', 'linked'], ['ArrowUp', 'Previous pane', 'panes']],
+  linked: [['e', 'Try Orbit in mint', 'edit'], ['', 'Restart example', 'online']],
+  edit: [['Enter', 'Save name and color', 'named'], ['Escape', 'Cancel', 'linked']],
+  named: [['', 'Restart example', 'online']]
+}
+pane('remotes', 'online', state => remoteSteps[state], (lines, state, draw) => {
+  // The picker centers its tree and adds a wordmark in taller panes.
+  const row = label => lines.find(line => line.textContent.includes(label))
+  if (state === 'online') {
+    clickable(row('work'), () => draw('tabs'))
+    clickable(row('Add remote'), () => draw('add'))
+  }
+  if (['tabs', 'panes', 'logs'].includes(state)) {
+    clickable(row('work'), () => draw('online'))
+    clickable(row('Tab 1'), () => draw('tabs'))
+    clickable(row('npm run dev'), () => draw('panes'))
+    clickable(row('server logs'), () => draw(state === 'logs' ? 'linked' : 'logs'))
+  }
+})

@@ -118,8 +118,14 @@ impl Component for Snapshots {
     }
 
     fn event(&mut self, event: Event) -> bool {
+        use crossterm::event::KeyEventKind;
         let key = match event {
-            Event::Key(key) if key.kind != crossterm::event::KeyEventKind::Release => key.code,
+            Event::Key(key) if key.kind == KeyEventKind::Press => key.code,
+            Event::Key(key) if key.kind == KeyEventKind::Repeat => match (&self.mode, key.code) {
+                (Mode::Browse, KeyCode::Up | KeyCode::Down | KeyCode::Char('j' | 'k'))
+                | (Mode::Duplicate(..), KeyCode::Char(_) | KeyCode::Backspace) => key.code,
+                _ => return false,
+            },
             Event::FocusGained => return self.tick(),
             Event::Mouse(mouse) if matches!(self.mode, Mode::Browse) => match mouse.kind {
                 MouseEventKind::ScrollUp => KeyCode::Up,
@@ -197,5 +203,32 @@ impl Component for Snapshots {
         } else {
             Line::from(help).fg(MUTED).render(hint, buf);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyEvent, KeyEventKind};
+
+    #[test]
+    fn held_keys_scroll_without_repeating_snapshot_actions() {
+        let mut snapshots = Snapshots {
+            names: vec!["first".parse().unwrap(), "second".parse().unwrap()],
+            ..Default::default()
+        };
+        let repeat = |code| {
+            Event::Key(KeyEvent::new_with_kind(
+                code,
+                KeyModifiers::NONE,
+                KeyEventKind::Repeat,
+            ))
+        };
+        assert!(snapshots.event(repeat(KeyCode::Down)));
+        assert_eq!(snapshots.selected, 1);
+        for code in [KeyCode::Enter, KeyCode::Delete, KeyCode::Char('d')] {
+            assert!(!snapshots.event(repeat(code)));
+        }
+        assert!(matches!(snapshots.mode, Mode::Browse));
     }
 }

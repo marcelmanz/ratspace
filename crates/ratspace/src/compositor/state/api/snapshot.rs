@@ -41,6 +41,7 @@ impl State {
     pub(super) fn api_snapshot(&self, source: Option<&[PaneId]>) -> Result<Value> {
         self.snapshot_for(source, false)
     }
+
     // Never put output revisions in the general event stream. Capture samples
     // them at the component tick rate to avoid encoding an unchanged frame.
     pub(super) fn snapshot_for(&self, source: Option<&[PaneId]>, revisions: bool) -> Result<Value> {
@@ -130,16 +131,20 @@ impl State {
                     "active": pane == active_pane, "pid": owner.process_id(),
                     "title":owner.label.as_deref().unwrap_or(owner.title()),"label": owner.label, "command": owner.command, "open": owner.is_open(), "component": owner.component_name(),
                     "dialog": owner.is_dialog(), "source_pane": owner.source().map(|id| id.external()),
-                    "scope": owner.scope(),
+                    "scope": owner.data_scope(),
                     "source_panes":owner.sources.iter().map(|id|id.external()).collect::<Vec<_>>(),
                     "component_ready": owner.component_frame().is_some(),
                     "floating": tab.is_some_and(|tab| tab.floating.contains(&pane)),
                     "geometry": geometry.get(&pane),
                     "space": space_panes.get(&pane)
                 });
+                if let Some(r)=owner.remote(){value["remote"]=json!({"target":r.key,"pane":format!("pane-{}",r.id),"connected":r.sender.is_some()});}
                 if let Some(d)=owner.destination {value["destination"]=d.json();}
                 value["approval"]=self.api.approvals.iter().find(|a|a.pane==pane && a.live())
                     .map_or(Value::Null,|a|json!({"request":a.number,"question":a.question}));
+                if let Some((number,question))=owner.remote().and_then(|r|r.approval.as_ref()){
+                    value["approval"]=json!({"request":number,"question":question});
+                }
                 value["statuses"] = Value::Array(owner.statuses().snapshot());
                 if revisions && let Some(t)=owner.terminal(){value["revision"]=json!(t.revision);}
                 value

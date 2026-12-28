@@ -37,12 +37,14 @@ struct Review {
     recent: images::Recent,
     scroll: usize,
 }
+
 struct View {
     title: String,
     patch: String,
     lines: Vec<Line<'static>>,
     image: Option<images::Image>,
 }
+
 impl View {
     fn note(text: String) -> Self {
         Self {
@@ -53,6 +55,7 @@ impl View {
         }
     }
 }
+
 impl Review {
     fn update(&mut self, force: bool) -> bool {
         let Ok(inputs) = workspace::inputs() else {
@@ -98,6 +101,7 @@ impl Review {
         }
         true
     }
+
     fn compare(&mut self) -> anyhow::Result<View> {
         let (right_id, last) = self
             .inputs
@@ -133,6 +137,7 @@ impl Review {
             image,
         })
     }
+
     fn publish(&mut self) {
         let git;
         let value = if let Some(view) = &self.view {
@@ -152,6 +157,7 @@ impl Review {
         }
     }
 }
+
 impl Component for Review {
     fn snapshot_config(&self) -> serde_json::Value {
         serde_json::json!({"git_only": self.git_only, "git": self.git.snapshot_config()})
@@ -171,17 +177,21 @@ impl Component for Review {
             .output(DIFF)
             .output(SCREENSHOT)
     }
+
     fn tick(&mut self) -> bool {
         let updated = self.update(false);
         (self.view.is_none() && self.git.tick()) || updated
     }
+
     fn disconnected(&mut self, _: &str) -> bool {
         self.update(true)
     }
+
     fn message(&mut self, msg: &PortMessage) -> bool {
         let updated = self.update(msg.port.name == "refresh");
         (self.view.is_none() && self.git.message(msg)) || updated
     }
+
     fn event(&mut self, event: Event) -> bool {
         if super::output::shortcut(&event, &["screenshot", "diff", "file"]) {
             return true;
@@ -232,6 +242,7 @@ impl Component for Review {
         }
         true
     }
+
     fn render(&mut self, buf: &mut Buffer) {
         self.publish();
         let area = buf.area;

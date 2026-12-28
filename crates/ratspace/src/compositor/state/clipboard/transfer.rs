@@ -37,6 +37,7 @@ pub(super) enum Destination {
     Client(OwnedFd),
     Terminal(PaneId),
     Capture { export: bool },
+    Share(u64),
 }
 
 enum Job {
@@ -105,6 +106,9 @@ impl Worker {
                                 eprintln!("ratspace: cannot save clipboard history: {error}");
                                 let _ = messages.send(Message::NotSaved(error.to_string()));
                             }
+                        }
+                        Destination::Share(g) => {
+                            let _ = messages.send(Message::Share(g, text));
                         }
                         Destination::Terminal(id) => {
                             let _ = messages.send(Message::Paste(id, text));

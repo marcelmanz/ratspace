@@ -99,6 +99,7 @@ impl Service {
         }
         let message = Incoming {
             sender: Some(sender.to_string()),
+            origin: None,
             pid,
             desktop: clean(desktop, 160),
             replaces: replaces_id,

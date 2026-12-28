@@ -10,14 +10,14 @@ use smithay::{
 };
 use xcursor::CursorTheme;
 
-pub(super) struct CursorImage {
-    pub(super) buffer: MemoryRenderBuffer,
-    pub(super) hotspot: (f64, f64),
-    pub(super) size: (i32, i32),
-    pub(super) source_size: (u32, u32),
+pub(crate) struct CursorImage {
+    pub(crate) buffer: MemoryRenderBuffer,
+    pub(crate) hotspot: (f64, f64),
+    pub(crate) size: (i32, i32),
+    pub(crate) source_size: (u32, u32),
 }
 
-pub(super) struct Cursors {
+pub(crate) struct Cursors {
     theme: CursorTheme,
     size: u32,
     images: FxHashMap<CursorIcon, CursorImage>,
@@ -25,7 +25,7 @@ pub(super) struct Cursors {
 }
 
 impl Cursors {
-    pub(super) fn new(config: &PointerConfig, scale: f64) -> Result<Self> {
+    pub(crate) fn new(config: &PointerConfig, scale: f64) -> Result<Self> {
         let theme = config
             .cursor_theme
             .clone()
@@ -53,7 +53,7 @@ impl Cursors {
         Ok(cursors)
     }
 
-    pub(super) fn image(&mut self, icon: CursorIcon) -> &CursorImage {
+    pub(crate) fn image(&mut self, icon: CursorIcon) -> &CursorImage {
         if !self.images.contains_key(&icon)
             && !self.missing.contains(&icon)
             && self.load(icon).is_err()

@@ -1,0 +1,214 @@
+[data-remote-demo] {
+  --gold: #ffcd7c;
+  --line: #334762;
+  --ink: #dce8f8;
+  --mint: #85dcb9;
+  --mono: 'DejaVu Sans Mono', 'Liberation Mono', monospace;
+  color: var(--ink);
+  background: #0c1423;
+  color-scheme: dark;
+  border-radius: 10px;
+  overflow: hidden;
+  container-type: inline-size;
+  margin-block: 1.2em;
+}
+[data-remote-demo]:empty { display: none }
+.r-bar, .r-caption { background: #172338; padding: .65em .9em; font-size: .93em }
+.r-bar, .r-bar > div { display: flex; align-items: center; gap: .3em }
+.r-replay { margin-inline-start: auto }
+.r-bar button {
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: #b7c8e0;
+  border: none;
+  border-radius: 5px;
+  padding: .22em .55em;
+  text-transform: capitalize;
+}
+.r-bar button:hover { color: white; background: #25354c }
+.r-bar [aria-pressed=true], .r-bar [aria-pressed=true]:hover { color: #161d2c; background: var(--gold); font-weight: 700 }
+.r-caption { text-align: center; color: #c0cee2 }
+.r-scene {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 41% 18% 41%;
+  padding: 3.2cqw;
+  position: relative;
+  font: 1.95cqw / 1.5 var(--mono);
+  font-variant-ligatures: none;
+  white-space: pre;
+  background: radial-gradient(ellipse at 50% 50%, #182b47, transparent 70%);
+}
+.r-scene * { box-sizing: border-box }
+.r-scene b, .r-host span { color: var(--mint); font-weight: normal }
+.r-scene em { color: var(--gold); font-style: normal }
+.r-scene i { color: #9dcafb; font-style: normal }
+.r-device, .r-service {
+  border: 1px solid #495e7d;
+  border-radius: .6em;
+  overflow: hidden;
+  background: #101927;
+}
+.r-host { padding: .38em .7em; background: #21314a; font-weight: bold }
+.r-host span { font-size: .85em }
+.r-monitor { isolation: isolate; position: relative; padding: 1em .9em 2.4em; height: 13em }
+.r-sky { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -1 }
+.r-tabs { position: absolute; left: 1em; bottom: .4em; color: #adbfdb }
+.r-pane { background: #151f30; border: 1px solid #536985; border-radius: .34em; overflow: hidden }
+.r-pane + .r-pane { margin-top: .8em }
+.r-pane > div { padding: .32em .62em }
+.r-pane > div:first-child { background: #26364c; color: #c5d6ef }
+.r-outline, .r-ship .r-pane { border-color: var(--gold) }
+.r-outline > div:first-child, .r-ship .r-pane > div:first-child { color: var(--gold) }
+.r-wire { position: relative; height: 2px; background: repeating-linear-gradient(90deg, #6d8bb8 0 5px, transparent 5px 9px) }
+.r-wire::after, .r-wire::before, .r-wire span {
+  content: '';
+  position: absolute;
+  width: .56em;
+  height: .56em;
+  border-radius: 50%;
+  background: #98b3db;
+  transform: translate(-50%, -50%);
+  top: 50%;
+}
+.r-wire::after { left: 100% }
+.r-wire span { background: var(--gold); box-shadow: 0 0 .9em .2em #ffcd7c86; animation: r-packet 1s ease-in-out 4 }
+.r-duplex span { animation-direction: alternate-reverse }
+.r-duplex { box-shadow: 0 0 1.3em #82aafc66 }
+.r-ship {
+  position: absolute; top: 50%; left: 23%;
+  width: 33%;
+  filter: drop-shadow(0 6px 12px #020617aa);
+  animation: r-travel 2.6s both;
+}
+.r-leave { position: absolute; inset: 1em .9em auto; animation: r-leave 2.6s both }
+.r-arrive { animation: r-arrive 2.6s both }
+.r-service { display: grid; padding: 1em 1.2em; gap: .35em }
+.r-service strong { color: var(--gold) }
+@keyframes r-packet { from { left: 0 } to { left: 100% } }
+@keyframes r-leave { 0%, 62% { opacity: 1 } 80%, 100% { opacity: 0 } }
+@keyframes r-arrive { 0%, 73% { opacity: 0 } 94%, 100% { opacity: 1 } }
+@keyframes r-travel {
+  0%, 15% { opacity: 0; transform: translate(-50%, -50%) scale(.78) }
+  26% { opacity: 1 }
+  46%, 55% { left: 50%; transform: translate(-50%, -50%) scale(.52) }
+  72% { opacity: 1 }
+  88%, 100% { left: 77%; transform: translate(-50%, -50%) scale(.85); opacity: 0 }
+}
+[data-remote-demo=ssh] .r-scene {
+  display: block;
+  padding: 0;
+  font-size: min(2.07cqw, 16px);
+  line-height: 1.14;
+  height: 17lh;
+  background: #0d1320;
+}
+.r-shell, .r-grid { position: absolute; left: 50%; transform: translateX(-50%); top: 1lh; width: 76ch }
+.r-shell { line-height: 1.9; animation: r-command 9s both }
+.r-shell span, .r-pair-type, .r-join {
+  display: inline-block;
+  vertical-align: bottom;
+  width: calc(var(--n) * 1ch);
+  overflow: hidden;
+  animation: r-type .65s steps(var(--n)) .2s backwards;
+}
+.r-shell div:nth-child(2) { animation: r-prompt .01s 1.15s backwards }
+.r-shell div:nth-child(3) { animation: r-prompt .01s 2.85s backwards }
+@keyframes r-prompt { from { opacity: 0 } }
+.r-shell div:nth-child(2) span { animation-delay: 1.2s; animation-duration: 1.35s }
+.r-shell div:nth-child(3) span { animation-delay: 2.9s; animation-duration: 1s }
+.r-grid > div { position: relative; height: 1lh }
+.r-grid span { position: absolute }
+.r-tiles { animation: r-tiles 9s both }
+.r-grid.r-space { position: absolute; animation: r-spread 9s both }
+.r-cols-44 { display: none }
+@keyframes r-type { from { width: 0 } }
+@keyframes r-command { 0%, 45% { opacity: 1 } 48%, 100% { opacity: 0 } }
+@keyframes r-tiles { 0%, 46%, 76%, 100% { opacity: 0 } 49%, 73% { opacity: 1 } }
+@keyframes r-spread {
+  0%, 74% { opacity: 0; transform: translateX(-50%) scale(1.05) }
+  79%, 100% { opacity: 1; transform: translateX(-50%) }
+}
+[data-remote-demo]:not(.r-playing) .r-scene * { animation-play-state: paused }
+.r-still:not(.r-replaying) .r-scene * { animation-delay: -12s }
+@container (max-width: 555px) {
+  .r-scene { grid-template-columns: 100%; padding: 4cqw 10cqw; font-size: 4cqw }
+  .r-bar { font-size: .87em; padding-inline: .5em }
+  .r-bar button { padding: .35em }
+  .r-monitor { padding: .7em .8em 2.2em; height: 12em }
+  .r-pane + .r-pane { margin-top: .5em }
+  .r-pane > div { padding-block: .31em }
+  .r-wire { width: 2px; height: 4em; margin: auto; background: repeating-linear-gradient(#6d8bb8 0 5px, transparent 5px 9px) }
+  .r-wire::before { top: 0 }
+  .r-wire::after { top: 100% }
+  .r-wire span { animation-name: r-vertical-packet }
+  .r-ship { width: 70%; left: 50%; top: 23%; animation-name: r-vertical }
+  [data-remote-demo=ssh] .r-scene { font-size: 3.49cqw; height: 18lh }
+  .r-cols-76 { display: none }
+  .r-cols-44 { display: block; width: 44ch }
+  .r-shell { width: 44ch }
+}
+@keyframes r-vertical-packet { from { top: 0 } to { top: 100% } }
+@keyframes r-vertical {
+  0%, 15% { opacity: 0; transform: translate(-50%, -50%) scale(.78) }
+  26% { opacity: 1 }
+  46%, 55% { top: 50%; transform: translate(-50%, -50%) scale(.41) }
+  72% { opacity: 1 }
+  88%, 100% { top: 77%; transform: translate(-50%, -50%) scale(.85); opacity: 0 }
+}
+
+[data-remote-demo=attach] .r-monitor { height: 14.6em }
+:is([data-remote-demo=attach], [data-remote-demo=pair]) .r-caption { text-wrap: balance; min-height: 3.3em; display: grid; align-items: center }
+.r-away {
+  display: grid;
+  place-content: center;
+  text-align: center;
+  height: 100%;
+  color: #b7c8e0;
+  gap: .45em;
+}
+.r-login {
+  position: absolute;
+  inset: 1em;
+  white-space: normal;
+  animation: r-login 1.65s both;
+}
+.r-connected { animation: r-connected 1.65s both }
+@keyframes r-login { 0%, 74% { opacity: 1 } 87%, 100% { opacity: 0 } }
+@keyframes r-connected { 0%, 86% { opacity: 0 } 100% { opacity: 1 } }
+.r-count { display: inline-block; vertical-align: bottom; height: 1lh; overflow: hidden }
+.r-count span { display: block; animation: r-count 3s steps(5) forwards }
+@keyframes r-count { to { transform: translateY(-5lh) } }
+.r-away strong { color: var(--gold); font-size: 1.15em }
+.r-unplugged { text-align: center; color: #8a9db7; font-size: 1.4em }
+.r-progress {
+  position: absolute;
+  inset: auto 0 0;
+  height: 2px;
+  background: var(--gold);
+  transform-origin: left;
+  animation: r-advance 3.8s linear both;
+}
+@keyframes r-advance { from { transform: scaleX(0) } }
+@container (max-width: 555px) {
+  :is([data-remote-demo=attach], [data-remote-demo=pair]) .r-caption { min-height: 3.3em; font-size: .89em }
+  [data-remote-demo=attach] .r-monitor { height: 13.6em }
+  [data-remote-demo=attach] .r-wire { height: 2.4em }
+  .r-unplugged { line-height: 1.72 }
+}
+
+[data-remote-demo=pair] .r-monitor { height: 9.5em; padding: 1em }
+.r-pair-type { --n: 13 }
+.r-pair-type + .r-invite { animation: r-prompt .25s 1s backwards }
+.r-join { --n: 22; animation-delay: .95s }
+.r-ticket { display: flex; align-items: center; gap: 1em; margin: .55em 0 }
+.r-ticket span { font-size: .73em; line-height: 1; color: var(--ink) }
+.r-success { color: var(--mint); margin-top: .55em; animation: r-prompt .35s backwards }
+[data-remote-demo=pair] .r-wire span { animation-iteration-count: 1; animation-fill-mode: both }
+.r-paired, .r-paired::before, .r-paired::after { background: var(--mint) }
+.r-paired span { display: none }
+@container (max-width: 555px) {
+  [data-remote-demo=pair] .r-wire + .r-device .r-monitor { height: 5.6em }
+  [data-remote-demo=pair] .r-wire { height: 2.4em }
+}

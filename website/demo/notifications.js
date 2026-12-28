@@ -28,7 +28,7 @@ const space = demo.querySelector('.space-mode')
 const corner = demo.querySelector('select')
 const samples = {
   message: { label: 'Message', command: 'git fetch', output: '3 new commits', messages: [
-    '3 new commits on main.', 'A new branch was pushed.', 'Tag v0.4.0 is available.'
+    '3 new commits on main.', 'A new branch was pushed.', 'Tag v0.5.0 is available.'
   ] },
   success: { label: 'Success', command: 'cargo test', output: '28 passed, 0 failed', messages: [
     'All 28 tests passed.', 'Report saved to target/test.html', 'Coverage increased to 92%.'

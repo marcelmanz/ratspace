@@ -54,14 +54,19 @@ struct SavedComponent {
 
 impl Multiplexer {
     pub(crate) fn save_layout(&self) -> Option<Layout> {
+        self.capture_layout(false)
+    }
+
+    fn capture_layout(&self, workflow: bool) -> Option<Layout> {
         let mut tabs = self.tabs.clone();
         let mut active_tab = self.active_tab;
         let mut panes = Vec::new();
         for (id, pane) in self.panes() {
-            if pane.is_window_only()
+            if (!workflow && pane.remote().is_some())
+                || pane.is_window_only()
                 || matches!(
                     pane.component_name(),
-                    Some("clipboard" | "picker" | "sessions" | "snapshots")
+                    Some("clipboard" | "picker" | "sessions" | "snapshots" | "remotes")
                 )
             {
                 for tab in &mut tabs {
@@ -77,13 +82,16 @@ impl Multiplexer {
                 }
                 continue;
             }
-            let component = pane.component_name().map(|name| SavedComponent {
-                name: name.to_owned(),
-                scope: pane.scope().unwrap_or_default(),
-                sources: pane.sources.clone(),
-                file: pane.preview_file(),
-                config: serde_json::Value::Null,
-            });
+            let component = pane
+                .component_name()
+                .filter(|_| pane.remote().is_none())
+                .map(|name| SavedComponent {
+                    name: name.to_owned(),
+                    scope: pane.scope().unwrap_or_default(),
+                    sources: pane.sources.clone(),
+                    file: pane.preview_file(),
+                    config: serde_json::Value::Null,
+                });
             panes.push(SavedPane {
                 id,
                 cwd: pane.resume.as_ref().map(|r| r.cwd.clone()),
@@ -94,7 +102,8 @@ impl Multiplexer {
                     .resume
                     .as_ref()
                     .map(|r| r.argv.clone())
-                    .or_else(|| pane.statuses().resume().map(<[_]>::to_vec)),
+                    .or_else(|| pane.statuses().resume().map(<[_]>::to_vec))
+                    .filter(|_| pane.remote().is_none()),
                 pid: pane.process_id(),
                 foreground: pane.foreground_pid(),
                 component,

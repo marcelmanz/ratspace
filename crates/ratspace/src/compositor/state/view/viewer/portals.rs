@@ -1,5 +1,7 @@
 //! D-Bus starts file choosers outside the requesting app's process tree.
 //! Publish the active TTY's Wayland socket, even for an already running host.
+mod capture;
+
 use std::{
     env, fs,
     os::unix::ffi::OsStrExt,
@@ -67,6 +69,10 @@ fn publish(display: &Path) {
     if systemd {
         command.arg("--systemd");
     }
+    let capture = capture::configure();
+    if let Some(exe) = &capture {
+        command.env("RATSPACE_PICKER", exe).arg("RATSPACE_PICKER");
+    }
     let status = command
         .env("WAYLAND_DISPLAY", display)
         .env("XDG_CURRENT_DESKTOP", "ratspace")
@@ -76,15 +82,28 @@ fn publish(display: &Path) {
     if !status.is_ok_and(|s| s.success()) {
         eprintln!("ratspace: could not publish the TTY display to D-Bus");
     } else if systemd {
-        refresh_chooser(display);
+        refresh_backend(display, GTK);
+        if capture.is_some() {
+            refresh_backend(display, "xdg-desktop-portal-wlr.service");
+            refresh_backend(display, FRONTEND);
+        }
     }
 }
 
+const FRONTEND: &str = "xdg-desktop-portal.service";
 const GTK: &str = "xdg-desktop-portal-gtk.service";
 
-fn refresh_chooser(display: &Path) {
+fn refresh_backend(display: &Path, service: &str) {
     let Ok(result) = Command::new("systemctl")
-        .args(["--user", "show", "-p", "ActiveState", "-p", "MainPID", GTK])
+        .args([
+            "--user",
+            "show",
+            "-p",
+            "ActiveState",
+            "-p",
+            "MainPID",
+            service,
+        ])
         .output()
     else {
         return;
@@ -93,24 +112,44 @@ fn refresh_chooser(display: &Path) {
     if properties.lines().any(|line| line == "ActiveState=failed") {
         // A missing display can exhaust systemd's service start limit.
         let _ = Command::new("systemctl")
-            .args(["--user", "reset-failed", GTK])
+            .args(["--user", "reset-failed", service])
             .output();
         let _ = Command::new("systemctl")
-            .args(["--user", "--no-block", "start", GTK])
+            .args(["--user", "--no-block", "start", service])
             .output();
     } else if let Some(pid) = properties
         .lines()
         .find_map(|line| line.strip_prefix("MainPID=")?.parse::<u32>().ok())
         && pid != 0
         && let Ok(environ) = fs::read(format!("/proc/{pid}/environ"))
-        && needs_rebind(&environ, display)
+        && (if service == FRONTEND {
+            needs_routes(&environ)
+        } else {
+            needs_rebind(&environ, display)
+        })
     {
         // A detached Ratspace session still accepts Wayland connections.
-        // Leave the portal frontend and unrelated desktop services alone.
+        // Rebind its backends without interfering with other desktops.
         let _ = Command::new("systemctl")
-            .args(["--user", "--no-block", "try-restart", GTK])
+            .args(["--user", "--no-block", "try-restart", service])
             .output();
     }
+}
+
+// A portal started before login may have no desktop or an older Ratspace
+// configuration. Reload its routes once, never on a normal session switch.
+fn needs_routes(environ: &[u8]) -> bool {
+    let mut vars = environ.split(|b| *b == 0);
+    if vars.clone().any(|v| v.starts_with(b"RATSPACE_PICKER=")) {
+        return false;
+    }
+    if let Some(desktop) = vars
+        .clone()
+        .find_map(|v| v.strip_prefix(b"XDG_CURRENT_DESKTOP="))
+    {
+        return desktop == b"ratspace";
+    }
+    !vars.any(|v| v.starts_with(b"DISPLAY=") || v.starts_with(b"WAYLAND_DISPLAY="))
 }
 
 fn needs_rebind(environ: &[u8], display: &Path) -> bool {
@@ -125,6 +164,17 @@ fn needs_rebind(environ: &[u8], display: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_reload_missing_desktop_routes() {
+        assert!(needs_routes(b"HOME=/tmp"));
+        assert!(needs_routes(b"XDG_CURRENT_DESKTOP=ratspace"));
+        assert!(!needs_routes(
+            b"XDG_CURRENT_DESKTOP=ratspace\0RATSPACE_PICKER=/usr/bin/ratspace"
+        ));
+        assert!(!needs_routes(b"XDG_CURRENT_DESKTOP=sway"));
+        assert!(!needs_routes(b"WAYLAND_DISPLAY=wayland-0"));
+    }
 
     #[test]
     fn only_rebind_a_chooser_from_another_ratspace_session() {

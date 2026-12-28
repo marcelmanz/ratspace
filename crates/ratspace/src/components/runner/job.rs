@@ -48,18 +48,22 @@ impl Job {
         )?;
         Ok(job)
     }
+
     pub fn cancel(&mut self) {
         self.cancelled = true;
         if let Some(pid) = Pid::from_raw(self.child.id() as i32) {
             let _ = kill_process_group(pid, Signal::KILL);
         }
     }
+
     pub fn close_pipe(&mut self) {
         self.closed += 1;
     }
+
     pub fn pipes_closed(&self) -> bool {
         self.closed == 2
     }
+
     pub fn done(&mut self) -> Option<i64> {
         if self.closed < 2 {
             return None;
@@ -69,6 +73,7 @@ impl Job {
         Some(status.code().map(i64::from).unwrap_or(-1))
     }
 }
+
 impl Drop for Job {
     fn drop(&mut self) {
         // The shell can exit before a grandchild that still owns one of the pipes.

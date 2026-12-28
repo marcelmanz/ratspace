@@ -31,6 +31,8 @@ pub(crate) use pane::{Destination, Pane};
 #[serde(rename_all = "PascalCase")]
 pub(crate) enum MultiplexerAction {
     ToggleComponent,
+    /// Run a program without creating a terminal.
+    Exec,
     Copy,
     Paste,
     /// Show the status bar while the binding is held.
@@ -89,6 +91,10 @@ pub(crate) enum MultiplexerAction {
     NewPane,
     /// Split the active pane with a shell in the home directory.
     NewPaneHome,
+    /// Split the active pane side by side (new pane on the right), inheriting its directory.
+    SplitRight,
+    /// Split the active pane stacked (new pane below), inheriting its directory.
+    SplitDown,
     /// Close the active pane and its applications.
     ClosePane,
     /// Close every pane in the active tab.
@@ -105,6 +111,11 @@ pub(crate) enum MultiplexerAction {
     ReturnFromAttention,
     /// Focus the previous pane and its app, when available.
     FocusPreviousPane,
+    /// Focus the pane to the left, right, above or below, across the layout's shared edges.
+    FocusLeft,
+    FocusRight,
+    FocusUp,
+    FocusDown,
     /// Increase the terminal font size.
     IncreaseFontSize,
     /// Decrease the terminal font size.
@@ -127,6 +138,11 @@ pub(crate) enum MultiplexerAction {
     CycleLayout,
     /// Toggle the active pane between tiled and floating placement.
     ToggleFloatingPane,
+    /// Fill the output with the focused pane, preserving the layout underneath.
+    TogglePaneFullscreen,
+    /// Run a command in a floating pane over the tab, or close it if it's open: the binding's
+    /// `command`, in the active pane's directory. It closes when the command exits.
+    ExecPopup,
 }
 
 impl MultiplexerAction {
@@ -171,9 +187,15 @@ impl PaneId {
     pub(crate) fn first() -> Self {
         Self(0)
     }
+
+    pub(crate) fn number(self) -> u64 {
+        self.0 as u64 + 1
+    }
+
     pub(crate) fn external(self) -> String {
         format!("pane-{}", self.0 + 1)
     }
+
     pub(crate) fn from_external(number: u64) -> Option<Self> {
         Some(Self(usize::try_from(number).ok()?.checked_sub(1)?))
     }
@@ -447,6 +469,14 @@ impl Multiplexer {
             .position(|tab| tab.name.parse() == Ok(number))
     }
 
+    pub(crate) fn has_tab(&self, id: PaneId) -> bool {
+        self.tabs.iter().any(|t| t.id == id)
+    }
+
+    pub(crate) fn active_tab_id(&self) -> PaneId {
+        self.active_tab().id
+    }
+
     pub(crate) fn active_tab_number(&self) -> usize {
         self.active_tab().name.parse().expect("numeric tab name")
     }
@@ -520,7 +550,7 @@ impl Multiplexer {
         self.open_tab(Tab::empty(id, number), number);
     }
 
-    fn next_tab_number(&self) -> usize {
+    pub(crate) fn next_tab_number(&self) -> usize {
         (1..)
             .find(|&n| {
                 self.numbered_tab(n)
@@ -727,6 +757,23 @@ impl Multiplexer {
         Some(id)
     }
 
+    /// Add a focused pane floating over the active tab at `size` cells, centered, as a dialog
+    /// is: the tiled layout (a manually resized one too) stays as it is.
+    pub(crate) fn open_floating(&mut self, pane: Pane, size: (u16, u16)) -> Option<PaneId> {
+        let id = self.next_pane_id();
+        let tab = self.active_tab_mut();
+        if tab.layout.is_empty() {
+            tab.layout = PaneLayout::new(id);
+        } else if !tab.layout.split(tab.active_pane, id, SplitAxis::LeftRight) {
+            return None;
+        }
+        tab.floating.insert(id);
+        tab.floating_sizes.insert(id, size);
+        tab.active_pane = id;
+        self.insert_pane(pane);
+        Some(id)
+    }
+
     /// Adds a pane along the selected axis and focuses it.
     pub(crate) fn split_active(&mut self, pane: Pane, axis: SplitAxis) -> Option<PaneId> {
         self.split_tab(self.active_tab, pane, axis)
@@ -852,6 +899,7 @@ impl Multiplexer {
     fn active_tab(&self) -> &Tab {
         &self.tabs[self.active_tab]
     }
+
     fn active_tab_mut(&mut self) -> &mut Tab {
         &mut self.tabs[self.active_tab]
     }
@@ -1071,4 +1119,128 @@ fn arrange_master_stack(ids: &[PaneId], area: Rect) -> Vec<(PaneId, Rect)> {
         ));
     }
     panes
+}
+
+impl Multiplexer {
+    /// Apply a host layout only while the whole tab still belongs to it.
+    /// A locally rearranged mixed tab always keeps its own layout.
+    pub(crate) fn project_layout(
+        &mut self,
+        index: usize,
+        name: &str,
+        cells: &[(PaneId, ratspace_client::model::Area, bool)],
+    ) -> bool {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return false;
+        };
+        let ids = tab.layout.pane_ids();
+        if ids.len() != cells.len() || !ids.iter().all(|id| cells.iter().any(|(i, _, _)| i == id)) {
+            return false;
+        }
+        tab.mode = match name {
+            "grid" => LayoutMode::Grid,
+            "master-stack" => LayoutMode::MasterStack,
+            "scrolling" => LayoutMode::Scrolling,
+            _ => LayoutMode::Bsp,
+        };
+        tab.floating.clear();
+        let mut tiles = vec![];
+        let mut bounds = Rect::default();
+        for &(id, r, float) in cells {
+            if float {
+                tab.floating.insert(id);
+                continue;
+            }
+            let rect = Rect::new(
+                r.x.clamp(0, 65535) as u16,
+                r.y.clamp(0, 65535) as u16,
+                r.width,
+                r.height,
+            );
+            if rect.is_empty() {
+                continue;
+            }
+            bounds = bounds.union(rect);
+            tiles.push((id, rect));
+        }
+        tab.resized_layout = if tab.mode != LayoutMode::Scrolling
+            && tiles.len() + tab.floating.len() == ids.len()
+            && tiles.len() <= 128
+        {
+            PaneLayout::from_rectangles(&tiles, bounds)
+        } else {
+            None
+        };
+        true
+    }
+}
+
+#[cfg(test)]
+mod floating_tests {
+    use super::*;
+
+    #[test]
+    fn a_floating_pane_opens_over_the_tiles_without_moving_them() {
+        let area = Rect::new(0, 0, 120, 40);
+        let mut tab = Tab::new(PaneId(0), 1);
+        assert!(tab.layout.split(PaneId(0), PaneId(1), SplitAxis::LeftRight));
+        let mut mux = Multiplexer {
+            panes: Default::default(),
+            next_id: PaneId(2),
+            tabs: vec![tab],
+            active_tab: 0,
+        };
+        let tiles = mux.arrange(area);
+        let id = mux
+            .open_floating(Pane::window(PaneId(0), false), (96, 32))
+            .unwrap();
+        assert_eq!(id, PaneId(2));
+        assert_eq!(mux.active_pane_id(), id);
+        assert!(mux.pane_is_floating(id));
+        let arranged = mux.arrange(area);
+        assert_eq!(&arranged[..2], &tiles[..]);
+        assert_eq!(arranged[2], (id, Rect::new(12, 4, 96, 32)));
+    }
+
+    #[test]
+    fn a_floating_pane_can_open_on_an_empty_tab() {
+        let mut mux = Multiplexer {
+            panes: Default::default(),
+            next_id: PaneId(1),
+            tabs: vec![Tab::empty(PaneId(0), 1)],
+            active_tab: 0,
+        };
+        let id = mux
+            .open_floating(Pane::window(PaneId(0), false), (60, 20))
+            .unwrap();
+        assert_eq!(
+            mux.arrange(Rect::new(0, 0, 120, 40)),
+            [(id, Rect::new(30, 10, 60, 20))]
+        );
+    }
+}
+
+#[cfg(test)]
+mod split_tests {
+    use super::*;
+
+    #[test]
+    fn a_chosen_axis_wins_over_the_longer_side() {
+        // A wide pane would split side by side; asked for TopBottom, it stacks.
+        let area = Rect::new(0, 0, 120, 40);
+        let mut tab = Tab::new(PaneId(0), 1);
+        assert!(tab.split(PaneId(0), PaneId(1), SplitAxis::TopBottom));
+        assert_eq!(
+            tab.arrange(area),
+            [
+                (PaneId(0), Rect::new(0, 0, 120, 20)),
+                (PaneId(1), Rect::new(0, 20, 120, 20))
+            ]
+        );
+        assert_eq!(tab.active_pane, PaneId(1));
+        // And a tall one goes side by side when asked.
+        assert!(tab.split(PaneId(1), PaneId(2), SplitAxis::LeftRight));
+        let right = tab.arrange(area)[2].1;
+        assert_eq!((right.x, right.y, right.height), (60, 20, 20));
+    }
 }

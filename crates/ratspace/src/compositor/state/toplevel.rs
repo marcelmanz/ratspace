@@ -208,6 +208,7 @@ impl State {
                     .map(|(location, _)| location)
             })
             .unwrap_or((0, 0));
+        let fullscreen = super::fullscreen::requested(&surface).then(|| surface.clone());
         let window = Window::new_wayland_window(surface);
         self.desktop.map_element(window, location, focused);
         if let Some(pane_id) = pane_id {
@@ -220,6 +221,9 @@ impl State {
             self.window_panes.push((wl_surface.clone(), pane_id));
         }
         self.finish_mapping(wl_surface, pane_id, focused, layout_changed);
+        if let Some(surface) = fullscreen {
+            self.app_fullscreen_request(surface, true);
+        }
         if let Some((id, rule)) = grouped {
             self.notify_membership(id, Some(&rule));
         }

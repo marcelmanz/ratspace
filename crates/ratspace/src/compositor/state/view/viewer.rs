@@ -25,8 +25,17 @@ use std::{
     collections::VecDeque,
     io,
     os::{fd::OwnedFd, unix::net::UnixStream},
+    path::PathBuf,
     rc::Rc,
+    sync::Arc,
 };
+
+// A launch-specific socket stays valid across renames and cannot target a
+// replacement desktop with the same name. Only remote visits allocate a link.
+struct ReturnPoint {
+    path: PathBuf,
+    previous: Option<Arc<ReturnPoint>>,
+}
 
 pub(in crate::compositor) struct Viewer {
     socket: Rc<UnixStream>,
@@ -34,6 +43,8 @@ pub(in crate::compositor) struct Viewer {
     pending: VecDeque<Request>,
     closing: bool,
     switching: bool,
+    previous: Option<Arc<ReturnPoint>>,
+    returning: bool,
     fade: Option<crate::compositor::animation::Animation>,
     collapse: Option<crate::compositor::animation::Animation>,
     pub(in crate::compositor::state) cursor: CursorImageStatus,
@@ -62,6 +73,8 @@ impl Viewer {
             pending: VecDeque::new(),
             closing: false,
             switching: false,
+            previous: None,
+            returning: false,
             fade: None,
             collapse: None,
             cursor: CursorImageStatus::default_named(),
@@ -83,16 +96,23 @@ impl Viewer {
                     }
                     match wire::receive(socket) {
                         Ok((Reply::Quit, None)) => state.leave_viewer(None),
-                        Ok((Reply::Switch, Some(_)))
+                        Ok((Reply::Switch | Reply::Visit, Some(_)))
                             if state.viewer.as_ref().is_some_and(|v| v.closing) =>
                         {
                             state.leave_viewer(None);
                         }
-                        Ok((Reply::Switch, Some(fd))) => {
+                        Ok((mode @ (Reply::Switch | Reply::Visit), Some(fd))) => {
                             let Some(handle) = weak.upgrade() else {
                                 return Ok(PostAction::Remove);
                             };
-                            if let Err(error) = state.adopt_viewer(&handle, UnixStream::from(fd)) {
+                            let previous = if matches!(mode, Reply::Visit) {
+                                state.viewer.as_ref().and_then(Viewer::return_point)
+                            } else {
+                                None
+                            };
+                            if let Err(error) =
+                                state.adopt_viewer(&handle, UnixStream::from(fd), previous)
+                            {
                                 eprintln!("ratspace: switch viewer: {error:#}");
                                 state.forward(Request::SwitchFailed);
                             }
@@ -106,7 +126,10 @@ impl Viewer {
                         Err(e) => state.viewer_disconnected(e),
                     }
                     Ok(
-                        if active.strong_count() > 0 && state.detach_progress().is_none() {
+                        if active.strong_count() > 0
+                            && state.detach_progress().is_none()
+                            && !state.viewer.as_ref().is_some_and(|v| v.returning)
+                        {
                             PostAction::Continue
                         } else {
                             PostAction::Remove
@@ -140,8 +163,12 @@ impl Viewer {
 }
 
 impl State {
-    fn accept_view_frame(&mut self, resized: bool) -> Result<()> {
-        self.viewer.as_mut().unwrap().send(Request::Ready)?;
+    fn accept_view_frame(&mut self, resized: bool) {
+        // Detach can race the acknowledgement of an already queued frame.
+        if let Err(e) = self.viewer.as_mut().unwrap().send(Request::Ready) {
+            self.viewer_disconnected(e);
+            return;
+        }
         self.fade_in_session();
         // A stationary pointer sends no motion when a viewer opens
         // or resizes. Seed hit testing before the next button press.
@@ -158,7 +185,6 @@ impl State {
             )));
         }
         self.request_redraw();
-        Ok(())
     }
 
     fn receive_view(&mut self, reply: Reply, fd: Option<OwnedFd>) -> Result<()> {
@@ -184,7 +210,7 @@ impl State {
                     &regions
                 };
                 frame.update((width, height), changes)?;
-                self.accept_view_frame(resized)?;
+                self.accept_view_frame(resized);
             }
             Reply::GpuFrame {
                 width,
@@ -210,13 +236,13 @@ impl State {
                         .as_ref()
                         .is_some_and(|import| import(buffer))
                 })? {
-                    viewer.send(Request::RejectGpu)?;
+                    self.forward(Request::RejectGpu);
                     return Ok(());
                 }
                 if fresh.is_some() {
                     viewer.frame = fresh;
                 }
-                self.accept_view_frame(resized)?;
+                self.accept_view_frame(resized);
             }
             Reply::ReloadPointer => {
                 if let Some(reload) = &self.tty_pointer {

@@ -86,9 +86,11 @@ impl<T: Payload> Port<T> {
     pub const fn state(name: &'static str) -> Self {
         Self::new(name, Kind::State)
     }
+
     pub const fn signal(name: &'static str) -> Self {
         Self::new(name, Kind::Signal)
     }
+
     pub const fn stream(name: &'static str) -> Self {
         Self::new(name, Kind::Stream)
     }

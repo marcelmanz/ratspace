@@ -10,7 +10,7 @@ ratspace pane list
 ratspace app list
 ```
 
-Replace the example IDs below with yours. IDs last until Ratspace exits.
+An asterisk marks the focused row. Use the IDs from these tables in the commands below. IDs last until Ratspace exits.
 
 | Action | Command |
 | --- | --- |
@@ -25,6 +25,10 @@ Replace the example IDs below with yours. IDs last until Ratspace exits.
 | Inspect the desktop | `ratspace workspace snapshot --json` |
 
 ## Drive a terminal
+
+Run `ratspace -s work spawn` to open a shell in the active tab, even after
+closing the last pane. Use `--tab 3` to pick a tab or `--cwd ~/project` to
+choose a directory.
 
 Start a command, answer its prompt and read the output.
 
@@ -53,7 +57,7 @@ Start two panes on tab 3, then move the server to tab 2 without restarting it.
 
 ```sh
 ratspace run --tab 3 --label server -- python3 -m http.server --bind 127.0.0.1
-ratspace run --tab 3 -- sh
+ratspace spawn --tab 3
 ratspace move server --tab 2
 ```
 
@@ -94,7 +98,7 @@ ratspace snapshot delete second
 
 ## Native components
 
-Run `ratspace component list` for available [components](components.md). Use the IDs each command prints.
+Run `ratspace component list` to see the [built-in components](components.md). In a Git project with modified files, try connecting Explorer to Diff. Replace the example pane IDs with the ones each command prints.
 
 ```sh
 ratspace component run explorer --pane pane-1
@@ -129,7 +133,7 @@ ratspace component connect pane-4 pane-3
 
 ### Component ports
 
-Send a file to Explorer from a Ratspace terminal.
+A port is a named input or output. Try sending a path to Explorer from a shell script. Explorer reads the latest value of `file` when it opens. The last command asks it to refresh.
 
 ```sh
 ratspace component state "$RATSPACE_PANE" file --text "$PWD/README.md"
@@ -137,7 +141,7 @@ ratspace component run explorer --pane "$RATSPACE_PANE"
 ratspace component signal "$RATSPACE_PANE" refresh
 ```
 
-Use `ratspace component ports pane-1` to inspect [ports](protocol.md#component-ports). Follow raw output with `ratspace component watch pane-1 terminal.output` **from another pane**.
+Use `ratspace component ports pane-1` to inspect [ports](protocol.md#component-ports). Add `--json` to `component ports` or `component inputs` to read the published values. Follow raw output with `ratspace component watch pane-1 terminal.output` **from another pane**.
 
 ## Program status
 
@@ -185,3 +189,21 @@ Reports replace previous totals for that session and pane. The CLI lists explici
 ## Socket protocol
 
 Run `ratspace api list` or see the [JSON-RPC reference](protocol.md).
+
+## Remote workspaces
+
+[Connect over SSH or P2P](remotes.md). Use `-s` to choose the local session that receives the remote tabs.
+
+```sh
+ratspace remotes
+ratspace remotes server
+ratspace -s personal workspace browse server:work
+ratspace -s personal workspace import server:work --pane pane-2
+ratspace -s personal workspace import server:work --tab 1
+ratspace -s personal workspace import server:work
+ratspace -s personal workspace imports
+ratspace -s personal workspace reconnect server:work
+ratspace -s personal workspace disconnect server:work
+```
+
+Reconnect retries an offline workspace immediately. Disconnect removes the imported panes and keeps the original session running.

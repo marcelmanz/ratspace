@@ -103,8 +103,9 @@ impl TerminalRenderer {
         id: PaneId,
         pane: &Pane,
         frame: Rect,
-        cursor: Option<PaneId>,
-    ) -> Result<()> {
+        focused: bool,
+        fullscreen_scale: Option<f32>,
+    ) -> Result<Option<(u16, u16)>> {
         let rect = |r: Rect| {
             Area::new(
                 (i32::from(r.x), i32::from(r.y)).into(),
@@ -112,17 +113,29 @@ impl TerminalRenderer {
             )
         };
         self.pane_fonts.cover(rect(frame));
-        let inner = self.pane_style.inner_area(frame);
-        if pane.font_scale == 1.0 {
+        let inner = if fullscreen_scale.is_some() {
+            frame
+        } else {
+            self.pane_style.inner_area(frame)
+        };
+        let scale = pane.font_scale * fullscreen_scale.unwrap_or(1.0);
+        if scale == 1.0 {
             super::draw_pane(pane, inner, &mut self.cells);
             self.draw_image(id, pane, rect(inner));
             if self.pane_fonts.translucent && pane.component_frame().is_some() {
                 reset_panel(&mut self.cells, inner);
             }
-            Ok(())
+            if focused
+                && let Some(screen) = pane.terminal()
+                && !screen.vi_active()
+                && screen.scroll_offset() == 0
+            {
+                return Ok(Self::visible_cursor(screen.screen(), inner));
+            }
         } else {
-            self.draw_scaled_pane(id, pane, rect(inner), cursor == Some(id), pane.font_scale)
+            self.draw_scaled_pane(id, pane, rect(inner), focused, scale)?;
         }
+        Ok(None)
     }
 
     /// Reuse text-layer clipping and occlusion for component images. The child
@@ -155,6 +168,17 @@ impl TerminalRenderer {
             (x(r.x) + (w - iw) / 2, y(r.y) + (h - ih) / 2).into(),
             (iw, ih).into(),
         );
+        if let Some(remote) = pane.remote().filter(|r| r.graphical) {
+            // Use the rendered letterbox, including rounding and the actual font aspect ratio.
+            let col = |i: i32| (i as f64 * f64::from(cols) / area.size.w as f64).round() as u16;
+            let row = |i: i32| (i as f64 * f64::from(rows) / area.size.h as f64).round() as u16;
+            remote.image_bounds.set(Some(Rect::new(
+                col(full.loc.x - area.loc.x),
+                row(full.loc.y - area.loc.y),
+                col(iw).max(1),
+                row(ih).max(1),
+            )));
+        }
         let (cols, rows) = self.cell_size();
         let Some(bounds) =
             full.intersection(Area::from_size((i32::from(cols), i32::from(rows)).into()))

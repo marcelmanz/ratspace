@@ -1,8 +1,10 @@
 # Comparison
 
-Ratspace brings terminals, graphical apps and [coding tools](components.md) together on a Linux desktop.
+Ratspace manages shells and Wayland windows in the same tabs.
 
 ![Ratspace sits where terminal workspaces, coding workspaces and desktop environments overlap.](comparison.svg)
+
+See the [frequently asked questions](faq.md).
 
 ## Coding workspaces
 
@@ -19,7 +21,8 @@ Ratspace brings terminals, graphical apps and [coding tools](components.md) toge
 
 | Tool | Session host | Reattach and mobile access |
 | --- | --- | --- |
-| [Ratspace](sessions.md) | Linux (Wayland or [headless](sessions.md#run-without-a-display)) | Locally. iOS and Android planned. |
+| [Ratspace](sessions.md) | Linux (Wayland or [headless](sessions.md#run-without-a-display)) | Locally or over [SSH and P2P](remotes.md). iOS and Android planned. |
+| [Tern](https://github.com/stencil-hq/tern) | macOS, Linux, Windows | Desktop or browser. [iPhone and iPad via TestFlight, Android via APK](https://docs.stencil.so/tern/guides/mobile.html) |
 | [Rex](https://www.superlogical.com/rex/docs/what-is-rex) | macOS, Linux, FreeBSD, Windows | SSH or Tailscale. iPhone and iPad. |
 | [Herdr](https://herdr.dev/core/) | macOS, Linux, Windows | Locally or over SSH, including [iPhone, iPad and Android](https://herdr.dev/mobile/) |
 | [Zellij](https://zellij.dev/documentation/installation.html) | Linux, macOS, Windows | [Terminal](https://zellij.dev/documentation/cli-actions.html#detach) or [web browser](https://zellij.dev/documentation/web-client.html) |

@@ -1,4 +1,4 @@
-#architecture { border-top: 1px solid var(--line); padding-block: 36px }
+#architecture { border-top: 1px solid var(--line) }
 .arch-stage { display: grid; place-items: center }
 .arch-frame {
   width: 100%; display: grid; align-items: center;

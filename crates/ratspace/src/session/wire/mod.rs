@@ -62,6 +62,8 @@ pub enum Reply {
     Quit,
     /// The attached descriptor is a connected, handshaken viewer socket.
     Switch,
+    /// Like Switch, but detach should return to the current viewer socket.
+    Visit,
     Frame {
         width: i32,
         height: i32,
@@ -117,14 +119,20 @@ pub fn listen(info: &Info) -> Result<OwnedFd> {
 }
 
 pub fn connect(info: &Info) -> Result<UnixStream> {
+    connect_path(&path(info)?, Some(info.name.as_str()))
+}
+
+pub(crate) fn connect_path(path: &std::path::Path, name: Option<&str>) -> Result<UnixStream> {
     let fd = socket()?;
-    net::connect(&fd, &SocketAddrUnix::new(path(info)?)?)
-        .context("connect to session viewer socket")?;
+    net::connect(&fd, &SocketAddrUnix::new(path)?).context("connect to session viewer socket")?;
     let socket = UnixStream::from(fd);
     socket.set_read_timeout(Some(Duration::from_secs(5)))?;
     match receive(&socket)?.0 {
         Reply::Hello(VERSION) => {}
-        Reply::Busy => bail!("session '{}' already has a viewer", info.name),
+        Reply::Busy => match name {
+            Some(name) => bail!("session '{name}' already has a viewer"),
+            None => bail!("another viewer is already attached"),
+        },
         _ => bail!("incompatible session viewer protocol"),
     }
     socket.set_nonblocking(true)?;

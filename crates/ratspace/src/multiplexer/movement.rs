@@ -144,11 +144,75 @@ impl Multiplexer {
             return ((x, y) != (source.x, source.y)).then_some(PaneMove::Float { x, y });
         }
 
-        let mut neighbors = panes
+        tab.edge_neighbor(&panes, active, source, axis, delta, |_| false)
+            .map(PaneMove::Swap)
+    }
+
+    /// The pane to focus from the active one in a direction: across a shared edge of the tiled
+    /// layout, like [`Self::pane_move`]'s swap target, or from a floating pane the nearest pane
+    /// whose center lies that way. `skip` leaves out panes that can't take focus (closing,
+    /// exited). None at the edge of the layout: focus doesn't wrap around.
+    pub(crate) fn pane_in_direction(
+        &self,
+        area: Rect,
+        axis: SplitAxis,
+        delta: i16,
+        skip: impl Fn(PaneId) -> bool,
+    ) -> Option<PaneId> {
+        if area.is_empty() || delta == 0 {
+            return None;
+        }
+        let tab = self.active_tab();
+        let active = tab.active_pane;
+        let panes = tab.arrange(area);
+        let (_, source) = panes.iter().find(|(id, _)| *id == active)?;
+        if source.is_empty() {
+            return None;
+        }
+        if !tab.floating.contains(&active) {
+            return tab.edge_neighbor(&panes, active, source, axis, delta, skip);
+        }
+        // Along the axis, the closest center that way wins; across it, the best aligned one.
+        let center = |r: &Rect| {
+            (
+                i32::from(r.x) * 2 + i32::from(r.width),
+                i32::from(r.y) * 2 + i32::from(r.height),
+            )
+        };
+        let (sx, sy) = center(source);
+        panes
             .iter()
-            .filter(|(id, rect)| *id != active && !tab.floating.contains(id) && !rect.is_empty());
+            .filter(|(id, rect)| *id != active && !rect.is_empty() && !skip(*id))
+            .filter_map(|(id, rect)| {
+                let (x, y) = center(rect);
+                let (along, across) = match axis {
+                    SplitAxis::LeftRight => (x - sx, y - sy),
+                    SplitAxis::TopBottom => (y - sy, x - sx),
+                };
+                let along = along * i32::from(delta.signum());
+                (along > 0).then_some((*id, along, across.abs()))
+            })
+            .min_by_key(|&(_, along, across)| (along, across))
+            .map(|(id, _, _)| id)
+    }
+}
+
+impl Tab {
+    /// The tiled pane across `source`'s edge in a direction (`delta`'s sign).
+    fn edge_neighbor(
+        &self,
+        panes: &[(PaneId, Rect)],
+        active: PaneId,
+        source: &Rect,
+        axis: SplitAxis,
+        delta: i16,
+        skip: impl Fn(PaneId) -> bool,
+    ) -> Option<PaneId> {
+        let mut neighbors = panes.iter().filter(|(id, rect)| {
+            *id != active && !self.floating.contains(id) && !rect.is_empty() && !skip(*id)
+        });
         // Scrolling puts the active pane first and wraps its predecessors to the right.
-        if tab.mode == LayoutMode::Scrolling {
+        if self.mode == LayoutMode::Scrolling {
             if axis == SplitAxis::TopBottom {
                 return None;
             }
@@ -157,7 +221,7 @@ impl Multiplexer {
             } else {
                 neighbors.next()
             };
-            return neighbor.map(|(id, _)| PaneMove::Swap(*id));
+            return neighbor.map(|(id, _)| *id);
         }
 
         // Prefer the longest shared edge. On ties choose the closest center,
@@ -180,7 +244,7 @@ impl Multiplexer {
                 (overlap > 0).then_some((*id, std::cmp::Reverse(overlap), distance))
             })
             .min_by_key(|&(_, overlap, distance)| (overlap, distance))
-            .map(|(id, _, _)| PaneMove::Swap(id))
+            .map(|(id, _, _)| id)
     }
 }
 
@@ -344,5 +408,63 @@ mod tests {
             Some(PaneMove::Swap(PaneId(2)))
         );
         assert_eq!(mux.pane_move(AREA, TopBottom, 1), None);
+    }
+
+    #[test]
+    fn focus_follows_shared_edges_and_stops_at_the_layout_edge() {
+        // 0 on the left, 1 above 2 on the right.
+        let mut mux = three_panes();
+        let focus =
+            |mux: &Multiplexer, axis, delta| mux.pane_in_direction(AREA, axis, delta, |_| false);
+        assert_eq!(focus(&mux, LeftRight, 1), Some(PaneId(1)));
+        assert_eq!(focus(&mux, LeftRight, -1), None);
+        assert_eq!(focus(&mux, TopBottom, 1), None);
+        mux.active_tab_mut().active_pane = PaneId(1);
+        assert_eq!(focus(&mux, TopBottom, 1), Some(PaneId(2)));
+        assert_eq!(focus(&mux, LeftRight, 1), None);
+        mux.active_tab_mut().active_pane = PaneId(2);
+        assert_eq!(focus(&mux, TopBottom, -1), Some(PaneId(1)));
+        assert_eq!(focus(&mux, LeftRight, -1), Some(PaneId(0)));
+    }
+
+    #[test]
+    fn focus_skips_panes_that_cannot_take_it() {
+        let mux = three_panes();
+        let skip_one = |id| id == PaneId(1);
+        assert_eq!(
+            mux.pane_in_direction(AREA, LeftRight, 1, skip_one),
+            Some(PaneId(2))
+        );
+        let skip_right = |id| id != PaneId(0);
+        assert_eq!(mux.pane_in_direction(AREA, LeftRight, 1, skip_right), None);
+    }
+
+    #[test]
+    fn focus_leaves_a_floating_pane_toward_the_nearest_center() {
+        let mut mux = three_panes();
+        mux.active_tab_mut().active_pane = PaneId(1);
+        mux.toggle_active_floating();
+        // Tiled: 0 left, 2 right; the float sits in the middle.
+        let focus = |axis, delta| mux.pane_in_direction(AREA, axis, delta, |_| false);
+        assert_eq!(focus(LeftRight, -1), Some(PaneId(0)));
+        assert_eq!(focus(LeftRight, 1), Some(PaneId(2)));
+        assert_eq!(focus(TopBottom, -1), None);
+        // Tiled panes never focus a float by direction.
+        mux.active_tab_mut().active_pane = PaneId(0);
+        assert_eq!(
+            mux.pane_in_direction(AREA, LeftRight, 1, |_| false),
+            Some(PaneId(2))
+        );
+    }
+
+    #[test]
+    fn focus_in_scrolling_follows_the_strip() {
+        let mut mux = three_panes();
+        mux.active_tab_mut().mode = LayoutMode::Scrolling;
+        mux.active_tab_mut().active_pane = PaneId(1);
+        let focus = |axis, delta| mux.pane_in_direction(AREA, axis, delta, |_| false);
+        assert_eq!(focus(LeftRight, -1), Some(PaneId(0)));
+        assert_eq!(focus(LeftRight, 1), Some(PaneId(2)));
+        assert_eq!(focus(TopBottom, 1), None);
     }
 }

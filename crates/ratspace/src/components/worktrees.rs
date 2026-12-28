@@ -74,6 +74,7 @@ pub(super) struct Changes {
     watcher: Option<notify::RecommendedWatcher>,
     registries: Vec<(std::path::PathBuf, bool)>,
 }
+
 impl Changes {
     pub(super) fn new(events: ratspace_component::EventSender<()>) -> Self {
         Self {
@@ -83,6 +84,7 @@ impl Changes {
             watcher: None,
         }
     }
+
     pub(super) fn follow(&mut self, dirs: &[std::path::PathBuf]) {
         use notify::{RecursiveMode, Watcher};
         if self.roots == dirs

@@ -15,6 +15,7 @@ use std::{
 };
 
 struct Restore;
+
 impl Drop for Restore {
     fn drop(&mut self) {
         let _ = execute!(io::stdout(), DisableMouseCapture);

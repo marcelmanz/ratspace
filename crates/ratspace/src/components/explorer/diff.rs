@@ -237,6 +237,7 @@ impl Component for Diff {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn shows_new_files_and_updates_when_status_stays_the_same() {
         let dir = tempfile::tempdir().unwrap();

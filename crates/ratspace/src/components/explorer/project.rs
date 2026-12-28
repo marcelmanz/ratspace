@@ -88,6 +88,7 @@ impl Project {
             .modified()
             .ok()
     }
+
     pub fn entries(&self) -> Vec<Entry> {
         if self.changed_only {
             let mut entries: Vec<_> = self
@@ -305,6 +306,7 @@ pub(in crate::components) fn git(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn nul_delimited_git_paths_preserve_whitespace_and_reject_traversal() {
         let changes = parse_status(b"M  a b\0 D src/old\nfile\0?? new\0?? ../skip\0");

@@ -8,6 +8,7 @@ pub(super) struct Timeline {
     sequence: u64,
     entries: VecDeque<Value>,
 }
+
 impl WorkspaceApi {
     pub(in crate::compositor::state) fn record(&mut self, pane: PaneId, label: &str, detail: &str) {
         let log = &mut self.timeline;
@@ -28,6 +29,7 @@ impl WorkspaceApi {
         }));
     }
 }
+
 impl Timeline {
     pub(super) fn list(&self, pane: Option<&str>) -> Value {
         Value::Array(
@@ -40,9 +42,11 @@ impl Timeline {
         )
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn bounded_and_scoped() {
         let mut api = WorkspaceApi::default();

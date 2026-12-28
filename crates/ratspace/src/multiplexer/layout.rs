@@ -92,6 +92,7 @@ impl PaneLayout {
                 } => (0.0..=1.0).contains(ratio) && valid(first) && valid(second),
             }
         }
+
         self.root.as_ref().is_some_and(valid)
     }
 
@@ -159,6 +160,7 @@ impl PaneLayout {
             }
             None
         }
+
         let layout = Self {
             root: Some(build(rectangles, area)?),
         };
@@ -204,6 +206,7 @@ impl PaneLayout {
                 }
             }
         }
+
         fn adjust(
             node: &mut Node,
             pane: PaneId,
@@ -269,10 +272,12 @@ impl PaneLayout {
             *ratio = f64::from(next) / f64::from(length);
             true
         }
+
         self.root
             .as_mut()
             .is_some_and(|root| adjust(root, pane, axis, edge, delta, area, excluded))
     }
+
     /// Build a split tree from space centers in physical coordinates.
     pub(crate) fn from_positions(positions: &[(PaneId, f64, f64)]) -> Option<Self> {
         fn build(mut positions: Vec<(PaneId, f64, f64)>) -> Option<Node> {
@@ -324,10 +329,12 @@ impl PaneLayout {
                 second: Box::new(build(second)?),
             })
         }
+
         Some(Self {
             root: Some(build(positions.to_vec())?),
         })
     }
+
     /// Creates a layout containing one pane.
     pub(crate) fn new(pane: PaneId) -> Self {
         Self {

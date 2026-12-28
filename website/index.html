@@ -27,11 +27,13 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="architecture/layers.css">
   <link rel="stylesheet" href="demo/desktop.css">
+  <link rel="stylesheet" href="demo/handoff.css">
   <script defer src="site.js"></script>
   <script defer src="demo/intro.js"></script>
   <script defer src="demo/panes.js"></script>
   <script defer src="demo/desktop.js"></script>
   <script defer src="demo/workflow.js"></script>
+  <script defer src="demo/handoff.js"></script>
   <script defer src="demo/astronaut.js"></script>
   <script defer src="architecture/layers.js"></script>
   <script defer src="https://umami.orhun.dev/script.js" data-website-id="5d2e5489-caa7-475b-92a9-470005d75c2c"></script>
@@ -69,6 +71,7 @@
           </a>
           <a href="#architecture">Inside Ratspace <span aria-hidden="true">↓</span></a>
         </div>
+        <a class="comparison-link" href="docs/comparison.html">How Ratspace is different?</a>
       </div>
       <div class="demo" role="group" aria-label="Interactive Ratspace desktop demo">
         <div class="demo-hint"></div>
@@ -185,6 +188,12 @@
       <a href="https://www.rust-lang.org/"><img class="rust-logo" src="assets/rust.svg" alt="Rust" width="42" height="42"></a>
     </div>
 
+    <section class="wrap" id="first-look" aria-label="Ratspace First Look">
+      <iframe src="https://www.youtube-nocookie.com/embed/bAwZyfR4qH8?playsinline=1" loading="lazy"
+        title="Ratspace First Look: A Linux Desktop with Superpowers" allow="autoplay; encrypted-media; picture-in-picture; web-share"
+        referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>
+    </section>
+
     <section id="architecture" class="wrap" aria-label="Ratspace architecture">
       <div class="arch-stage">
         <div class="arch-frame">
@@ -298,6 +307,81 @@
         </figcaption>
       </figure>
       <a class="more" href="docs/components.html">Try the components ↗</a>
+    </section>
+    <section class="workflows wrap" id="remotes" aria-labelledby="remote-title">
+      <div>
+        <p class="eyebrow"><span class="spark">✦</span> Sessions &amp; remotes</p>
+        <h2 id="remote-title">Detach. <span>Connect anywhere.</span></h2>
+        <p>Your session keeps running when you disconnect. Pick up where you left off from another device.</p>
+        <p>Connect over SSH or P2P to open the whole desktop or bring just one pane into your workspace.</p>
+      </div>
+      <figure>
+        <div class="handoff" data-scene="desk" role="img" aria-label="A desktop shows a remote terminal alongside local panes. A laptop connects to the same terminal. Mobile access is coming soon.">
+          <svg class="deck-sky" viewBox="0 0 900 540" preserveAspectRatio="none" aria-hidden="true">
+            <use href="architecture/desktop.svg#skyline"/>
+          </svg>
+          <div class="host">
+            <svg viewBox="0 0 32 28" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="1" y="1" width="30" height="11" rx="2"/>
+              <rect x="1" y="16" width="30" height="11" rx="2"/>
+              <path d="M5 6.5h3m2 0h3m-8 15h3m2 0h3"/>
+              <path d="M23 6.5h4m-4 15h4" stroke="#9fdbb1" stroke-width="3"/>
+            </svg>
+            <strong>server:work</strong>
+            <div class="meter"><div></div></div>
+            <span class="count">2/48 tests</span>
+          </div>
+          <svg class="uplink" viewBox="0 0 100 17" aria-hidden="true">
+            <path id="single-link" class="single" d="M50 0V9" pathLength="100"/>
+            <use class="packet single" href="#single-link"/>
+            <g class="shared">
+              <path id="desktop-link" d="M50 0V6H26V17" pathLength="100"/>
+              <use class="packet" href="#desktop-link"/>
+              <path id="laptop-link" d="M50 0V6H80V17" pathLength="100"/>
+              <use class="packet" href="#laptop-link"/>
+              <path class="future" d="M57 6V17"/>
+            </g>
+          </svg>
+          <div class="device">
+            <div class="screen">
+              <div class="pair">
+                <div class="pane browser">
+                  <div class="strip">● ● ● <span>localhost</span></div>
+                  <div class="ticket"><i></i><div>Moon tour<span>Book a seat</span></div></div>
+                </div>
+                <div class="pane shell">
+                  <div class="strip">⠿<span>Terminal</span></div>
+                  <div class="body"><strong>~/orbit</strong> ❯ <i class="caret"></i></div>
+                </div>
+                <div class="pane tests">
+                  <div class="strip">⠿<span>server · npm test</span></div>
+                  <div class="body"><strong>~/orbit</strong> ❯ npm test<br><br><b>✓</b> booking<br><b>✓</b> checkout<br><span class="result">2/48 tests</span></div>
+                </div>
+              </div>
+              <div class="disconnected">Detached</div>
+            </div>
+            <div class="foot"></div>
+          </div>
+          <div class="device laptop">
+            <div class="screen">
+              <div class="login"><strong>~</strong> ❯ <span></span><i class="caret"></i></div>
+            </div>
+            <div class="foot"></div>
+          </div>
+          <div class="phone">
+            <img src="assets/rat.svg" alt="" width="50" height="43">
+            <strong>Coming soon.</strong>
+          </div>
+        </div>
+        <figcaption>
+          <span>Run a remote pane alongside your local apps.</span>
+          <button type="button" hidden>Pause demo</button>
+        </figcaption>
+      </figure>
+      <div class="remote-links">
+        <a class="more" href="docs/sessions.html">Sessions ↗</a>
+        <a class="more" href="docs/remotes.html">Remotes ↗</a>
+      </div>
     </section>
     <section id="sponsor" class="wrap">
       <svg width="48" height="42" viewBox="0 0 13 12" fill="currentColor" aria-hidden="true">

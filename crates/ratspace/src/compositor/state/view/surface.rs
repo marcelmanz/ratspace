@@ -9,7 +9,7 @@ use anyhow::{Context, Result};
 use smithay::{backend::renderer::pixman::PixmanRenderer, output::Output};
 use std::{cell::RefCell, os::unix::net::UnixStream};
 
-pub(super) enum ViewSurface {
+pub(in crate::compositor::state) enum ViewSurface {
     Software(Surface),
     Direct(GpuSurface),
     Readback(Readback),

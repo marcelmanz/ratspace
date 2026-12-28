@@ -14,9 +14,9 @@ pub(crate) enum ComponentCommand {
     Connect { source: String, destination: String },
     /// Disconnect a source from its destination.
     Disconnect { source: String, destination: String },
-    /// Read a component's input panes and their published data.
+    /// List input panes. Add --json for published values.
     Inputs { component: String },
-    /// Inspect input and output contracts and current state.
+    /// List input and output ports. Add --json for current state.
     Ports { pane: String },
     /// Publish or replace a retained JSON value.
     State(Emit),

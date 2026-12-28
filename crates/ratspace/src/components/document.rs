@@ -29,12 +29,14 @@ impl Preview {
         view.read_file();
         view
     }
+
     pub(super) fn selected(&self) -> Option<&Path> {
         self.patch
             .is_none()
             .then_some(self.path.as_path())
             .filter(|p| p.is_absolute())
     }
+
     pub(super) fn empty(&self) -> bool {
         self.path.as_os_str().is_empty()
     }
@@ -197,8 +199,7 @@ impl Preview {
                             .and_then(|v| v.as_str())
                     };
                     let path = |value: &str| {
-                        Path::new(value)
-                            .is_absolute()
+                        (input.remote.is_none() && Path::new(value).is_absolute())
                             .then(|| Content::Path(value.into()))
                     };
                     let content = get("screenshot")
@@ -294,10 +295,12 @@ impl Preview {
         };
         true
     }
+
     fn end(&self) -> usize {
         self.lines.len().saturating_sub(self.height.max(1))
     }
 }
+
 impl Component for Preview {
     fn ports(&self) -> Ports {
         Ports::new()
@@ -314,6 +317,7 @@ impl Component for Preview {
         }
         self.refresh()
     }
+
     fn disconnected(&mut self, _: &str) -> bool {
         self.refresh()
     }
@@ -321,6 +325,7 @@ impl Component for Preview {
     fn tick(&mut self) -> bool {
         self.refresh()
     }
+
     fn event(&mut self, event: Event) -> bool {
         let key = match event {
             Event::Key(key) => key.code,
@@ -358,6 +363,7 @@ impl Component for Preview {
         }
         true
     }
+
     fn render(&mut self, buf: &mut Buffer) {
         let area = buf.area;
         if area.is_empty() {
@@ -501,6 +507,7 @@ mod tests {
         p.follow(vec![b]);
         assert_eq!(p.path, Path::new("/b"));
     }
+
     #[test]
     fn code_blocks_preserve_literal_checklists() {
         let lines = markdown::render("~~~text\n- [x] Literal\n~~~", 40);

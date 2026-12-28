@@ -188,6 +188,7 @@ pub(crate) fn ready(info: &crate::session::Info, json: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn size_allows_portrait_and_limits_the_pixel_budget() {
         assert_eq!(

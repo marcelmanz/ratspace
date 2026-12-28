@@ -1,0 +1,19 @@
+[package]
+name = "ratspace-tui"
+description = "Terminal frontend for Ratspace sessions"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde_json = "1"
+image = { version = "0.25", default-features = false }
+ratatui = { workspace = true, features = ["crossterm"] }
+ratatui-image = { version = "12", default-features = false }
+crossterm = "0.29"
+ratspace-client = { version = "0.5.0", path = "../ratspace-client" }
+ratspace-protocol = { version = "0.5.0", path = "../ratspace-protocol" }
+rustc-hash.workspace = true

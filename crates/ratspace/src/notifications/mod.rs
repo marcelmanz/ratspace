@@ -1,6 +1,7 @@
 //! Session-local desktop notifications. Only the session's event loop mutates the inbox.
 pub(crate) mod appearance;
 pub(crate) mod bus;
+pub(crate) mod remote;
 
 use crate::config::NotificationConfig;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,7 @@ pub(crate) struct Notification {
 pub(crate) struct Incoming {
     /// Only external notifications have a D-Bus sender.
     pub sender: Option<String>,
+    pub origin: Option<remote::Origin>,
     pub pid: Option<u32>,
     pub desktop: String,
     pub replaces: u32,
@@ -169,6 +171,9 @@ impl Inbox {
     }
 
     fn emit(&self, message: &Incoming, signal: Signal) -> Result<(), &'static str> {
+        if let Some(origin) = &message.origin {
+            return origin.respond(signal);
+        }
         if let (Some(tx), Some(sender)) = (&self.signals, &message.sender) {
             tx.try_send((sender.clone(), message.content.id, signal))
                 .map_err(|_| "notification service unavailable")?;

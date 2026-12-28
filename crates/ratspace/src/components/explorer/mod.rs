@@ -363,6 +363,7 @@ impl Component for Explorer {
         }
         true
     }
+
     fn disconnected(&mut self, id: &str) -> bool {
         if let Some(doc) = &mut self.document {
             doc.disconnected(id);
@@ -373,6 +374,7 @@ impl Component for Explorer {
         }
         false
     }
+
     fn event(&mut self, mut event: Event) -> bool {
         if super::output::shortcut(&event, &["file"]) {
             return true;

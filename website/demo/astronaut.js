@@ -4,6 +4,7 @@
   const desktop = hero.querySelector('.desktop')
   const architecture = document.querySelector('#architecture')
   const workflow = document.querySelector('.workflow')
+  const handoff = document.querySelector('.handoff')
   const sponsor = document.querySelector('#sponsor')
   const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
@@ -60,7 +61,8 @@
     if (heart.top < height * .65) {
       return [heart.left + heart.width * .18, heart.top + 61, -12, Math.max(42, size)]
     }
-    const panes = workflow.getBoundingClientRect()
+    const remote = handoff.getBoundingClientRect()
+    const panes = remote.top < height * .6 ? remote : workflow.getBoundingClientRect()
     if (narrow) return [panes.right - 20, panes.top - 16, 12, 36]
     return [x, panes.top + panes.height * .35, 8, size]
   }

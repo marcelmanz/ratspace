@@ -1,24 +1,35 @@
 //! Hand the same output between live sessions.
-use super::{State, Viewer};
+use super::{ReturnPoint, State, Viewer, wire};
 use crate::session::wire::Request;
 use anyhow::{Context, Result};
 use smithay::reexports::calloop::{
-    LoopHandle,
+    LoopHandle, channel,
     timer::{TimeoutAction, Timer},
 };
-use std::{io, os::unix::net::UnixStream};
+use std::{io, os::unix::net::UnixStream, sync::Arc};
+
+impl Viewer {
+    pub(super) fn return_point(&self) -> Option<Arc<ReturnPoint>> {
+        Some(Arc::new(ReturnPoint {
+            path: self.socket.peer_addr().ok()?.as_pathname()?.to_owned(),
+            previous: self.previous.clone(),
+        }))
+    }
+}
 
 impl State {
     pub(crate) fn viewing_session(&self) -> bool {
         self.viewer.is_some()
     }
 
-    pub(in crate::compositor::state::view) fn adopt_viewer(
+    pub(super) fn adopt_viewer(
         &mut self,
         handle: &LoopHandle<'static, State>,
         socket: UnixStream,
+        previous: Option<Arc<ReturnPoint>>,
     ) -> Result<()> {
         let mut next = Viewer::new(socket, handle);
+        next.previous = previous;
         let output = self.output.as_ref().context("no active display")?;
         next.resize(
             self.output_size,
@@ -79,6 +90,7 @@ impl State {
             viewer.fade = None;
         }
     }
+
     pub(crate) fn session_opacity(&self) -> Option<f32> {
         let t = self
             .viewer
@@ -88,6 +100,72 @@ impl State {
         Some(1. - (1. - t).powi(3))
     }
 
+    // The local handshake can wait for a busy host. Keep presenting the last
+    // frame without forwarding input to a dead socket or blocking the VT.
+    fn return_from_visit(&mut self) -> bool {
+        let Some(viewer) = &mut self.viewer else {
+            return false;
+        };
+        if viewer.returning {
+            return true;
+        }
+        if viewer.closing || viewer.previous.is_none() {
+            return false;
+        }
+        let (tx, rx) = channel::channel();
+        let handle = viewer.handle.downgrade();
+        let active = std::rc::Rc::downgrade(&viewer.socket);
+        if viewer
+            .handle
+            .insert_source(rx, move |event, _, state| {
+                let channel::Event::Msg(result) = event else {
+                    return;
+                };
+                if active.strong_count() == 0 {
+                    return;
+                }
+                let Some(handle) = handle.upgrade() else {
+                    return;
+                };
+                match result {
+                    Some((socket, previous)) => {
+                        if let Err(e) = state.adopt_viewer(&handle, socket, previous) {
+                            state.leave_viewer(Some(e));
+                        }
+                    }
+                    None => state.leave_viewer(None),
+                }
+            })
+            .is_err()
+        {
+            return false;
+        }
+        let mut previous = viewer.previous.take();
+        if std::thread::Builder::new()
+            .name("session-return".into())
+            .spawn(move || {
+                while let Some(point) = previous {
+                    previous = point.previous.clone();
+                    match wire::connect_path(&point.path, None) {
+                        Ok(socket) => {
+                            let _ = tx.send(Some((socket, previous)));
+                            return;
+                        }
+                        Err(e) => eprintln!("ratspace: return to previous session: {e:#}"),
+                    }
+                }
+                let _ = tx.send(None);
+            })
+            .is_err()
+        {
+            return false;
+        }
+        viewer.pending.clear();
+        viewer.closing = true;
+        viewer.returning = true;
+        true
+    }
+
     pub(super) fn viewer_disconnected(&mut self, e: io::Error) {
         let closed = matches!(
             e.kind(),
@@ -95,6 +173,9 @@ impl State {
                 | io::ErrorKind::BrokenPipe
                 | io::ErrorKind::ConnectionReset
         );
+        if closed && self.return_from_visit() {
+            return;
+        }
         // The host has already released its output. Animate the last local
         // frame without delaying another viewer or sending any more input.
         if closed

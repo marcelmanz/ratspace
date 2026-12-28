@@ -3,6 +3,7 @@ family = "JetBrainsMono Nerd Font Mono"
 size = 32.0
 
 [keyboard]
+tui_leader = "alt"
 # layout = "fr" # XKB layout, e.g. "de" or "us(dvorak)"
 repeat_delay = 180
 repeat_rate = 80
@@ -49,8 +50,8 @@ max_visible = 3
 
 [bindings.terminal]
 keys = [
-  { key = "c", with = "ctrl|shift", action = "Copy" },
-  { key = "v", with = "ctrl|shift", action = "Paste" },
+  { key = "c", with = "ctrl|alt", action = "Copy" },
+  { key = "v", with = "ctrl|alt", action = "Paste" },
   { key = "Space", with = "ctrl|shift", action = "ToggleViMode" },
 ]
 
@@ -75,8 +76,13 @@ keys = [
   { key = "[", action = "PreviousTab" },
   { key = "\\", action = "CycleLayout" },
   { key = "f", action = "ToggleFloatingPane" },
+  { key = "z", action = "TogglePaneFullscreen" },
   { key = "h", action = "FocusPreviousPane" },
   { key = "l", action = "FocusNextPane" },
+  { key = "Left", action = "FocusLeft" },
+  { key = "Right", action = "FocusRight" },
+  { key = "Up", action = "FocusUp" },
+  { key = "Down", action = "FocusDown" },
   { key = "a", action = "NextAttention" },
   { key = "a", with = "shift", action = "ReturnFromAttention" },
   { key = "Enter", action = "SpawnTerminal" },

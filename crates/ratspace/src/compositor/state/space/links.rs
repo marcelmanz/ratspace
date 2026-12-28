@@ -215,7 +215,7 @@ impl State {
         let mux = self.multiplexer.as_ref()?;
         let (source, target) = wire.link(pane);
         let dest = mux.pane(target)?;
-        if dest.scope().is_none() && (dest.is_dialog() || !mux.pane(source)?.can_paste()) {
+        if dest.data_scope().is_none() && (dest.is_dialog() || !mux.pane(source)?.can_paste()) {
             return None;
         }
         // Snap to the closest port facing the source, keeping the draft off the contents.
@@ -387,6 +387,7 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn dragging_either_end_preserves_the_direction_in_a_one_cell_gap() {
         let source = PaneId::first();

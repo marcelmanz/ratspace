@@ -76,7 +76,7 @@ impl State {
         let (cols, rows) = pane.size();
         let mut result = json!({
             "id": id.external(), "component": name, "pid": pane.process_id(),
-            "scope": pane.scope(), "source_panes":pane.sources.iter().map(|id|id.external()).collect::<Vec<_>>(), "source_pane": pane.source().map(PaneId::external), "ready": frame.is_some(),
+            "scope": pane.data_scope(), "source_panes":pane.sources.iter().map(|id|id.external()).collect::<Vec<_>>(), "source_pane": pane.source().map(PaneId::external), "ready": frame.is_some(),
             "cols":cols, "rows":rows
         });
         if request.params["text"] == true {
@@ -149,13 +149,15 @@ impl State {
 
         // Re-running a project from its launching shell or the component itself
         // replaces just the child, keeping the pane ID, layout and Space position.
-        let existing = if target_pane.component_name() == Some(name)
-            || target_pane.component_name() == Some("picker")
+        let existing = if target_pane.remote().is_none()
+            && (target_pane.component_name() == Some(name)
+                || target_pane.component_name() == Some("picker"))
         {
             Some(target)
         } else {
             mux.panes().find_map(|(id, pane)| {
-                (pane.component_name() == Some(name)
+                (pane.remote().is_none()
+                    && pane.component_name() == Some(name)
                     && pane.sources.contains(&target)
                     && mux.tab_for_pane(id) == mux.tab_for_pane(target))
                 .then_some(id)
@@ -217,7 +219,7 @@ impl State {
                     .map(|(surface, _)| surface.clone());
                 self.api_focus_target(target, window)?;
             }
-            self.split_active_pane(Split::Component(launch))?;
+            self.split_active_pane(Split::Component(launch), None)?;
             let id = self
                 .multiplexer
                 .as_ref()
@@ -246,7 +248,7 @@ impl State {
         }
         Ok(json!({
             "id": id.external(), "component": name, "pid": pane.process_id(),
-            "scope": pane.scope(), "source_panes":pane.sources.iter().map(|id|id.external()).collect::<Vec<_>>(), "source_pane": pane.source().map(PaneId::external), "reloaded": existing.is_some()
+            "scope": pane.data_scope(), "source_panes":pane.sources.iter().map(|id|id.external()).collect::<Vec<_>>(), "source_pane": pane.source().map(PaneId::external), "reloaded": existing.is_some()
         }))
     }
 }

@@ -12,6 +12,17 @@ use super::{State, space::Target};
 
 impl State {
     pub(super) fn close_active_pane(&mut self) -> Result<()> {
+        if let Some(r) = self
+            .multiplexer
+            .as_mut()
+            .and_then(Multiplexer::active_pane_mut)
+            .and_then(|p| p.remote_mut())
+        {
+            r.confirm = true;
+            r.fit();
+            self.queue_terminal_redraw();
+            return Ok(());
+        }
         if let Some(id) = self.focused_pane_id()
             && let Some(pane) = self.multiplexer.as_mut().and_then(|mux| mux.pane_mut(id))
             && let Some(reaper) = pane.close_editor()
@@ -235,6 +246,7 @@ impl State {
 
     pub(super) fn finish_close_pane(&mut self, pane_id: PaneId) -> Result<()> {
         let previous = self.multiplexer.as_ref().map(Multiplexer::active_pane_id);
+        self.remove_imported(pane_id);
         self.forget_pane(pane_id)?;
         self.begin_pane_animation();
         let Some((pane, _)) = self

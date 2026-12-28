@@ -1,11 +1,13 @@
 //! Build a searchable view only on demand. One byte offset per physical row
 //! maps regex results back to VT cells, including wide and combining glyphs.
 use super::{Pos, Selection};
-use crate::terminal::{links::is_web_link, selection::append_row};
+use crate::terminal::{
+    links::{is_web_link, web_urls},
+    selection::append_row,
+};
 use crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers};
 use fux_vt::Screen;
 use regex::{Regex, RegexBuilder};
-use std::sync::LazyLock;
 
 #[derive(Default)]
 pub(in crate::terminal) struct Search {
@@ -269,8 +271,8 @@ impl Search {
         let index = self.index.get_or_insert_with(|| Index::new(screen));
         let at = index.byte(screen, cursor);
         web_urls(&index.text)
-            .find(|m| m.range().contains(&at))
-            .map(|m| m.as_str().to_owned())
+            .find(|(start, uri)| (*start..*start + uri.len()).contains(&at))
+            .map(|(_, uri)| uri.to_owned())
     }
 
     pub(super) fn jump_link(&mut self, screen: &Screen, cursor: &mut Pos, reverse: bool) -> bool {
@@ -288,8 +290,8 @@ impl Search {
                 nearest = Some(span);
             }
         };
-        for m in web_urls(&index.text) {
-            consider(index.span(screen, m.start(), m.end()));
+        for (start, uri) in web_urls(&index.text) {
+            consider(index.span(screen, start, start + uri.len()));
         }
         let mut last = None;
         for (y, row) in screen.rows().enumerate() {
@@ -320,11 +322,4 @@ impl Search {
         }
         nearest.is_some()
     }
-}
-
-fn web_urls(text: &str) -> impl Iterator<Item = regex::Match<'_>> {
-    static URL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?i)\bhttps?://[^\s/?#<>"'](?:[^\s<>"']*[^\s<>"'.,;:!?)\]}])?"#).unwrap()
-    });
-    URL.find_iter(text)
 }

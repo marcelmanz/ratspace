@@ -48,11 +48,13 @@ use super::{input as compositor_input, pane_style::PaneStyle, renderer::Terminal
 
 mod api;
 mod bar;
+pub(crate) mod cast;
 mod checkpoint;
 mod clipboard;
 mod close;
 mod floating_exit;
 mod focus;
+mod fullscreen;
 mod handlers;
 mod host_keyboard;
 mod layer_shell;
@@ -96,6 +98,7 @@ pub(crate) struct State {
     window_groups: std::collections::HashMap<String, crate::multiplexer::Membership>,
     pub(in crate::compositor) viewer: Option<view::Viewer>,
     attachment: Option<view::Attachment>,
+    cast: cast::Capture,
     render_node: Option<u64>,
     session_gpu: Option<crate::output::shared::gpu::Gpu>,
     pixman: Option<std::cell::RefCell<smithay::backend::renderer::pixman::PixmanRenderer>>,
@@ -159,6 +162,7 @@ pub(crate) struct State {
     pub(super) pty_reapers: Vec<std::thread::JoinHandle<()>>,
     /// Current application keyboard focus, or none while typing into the shell.
     app_focus: Option<WlSurface>,
+    fullscreen: Option<fullscreen::Fullscreen>,
     /// Panes whose terminal is shown instead of their graphical windows.
     terminal_visible_panes: HashSet<PaneId>,
     window_fade: Option<WindowFade>,
@@ -174,6 +178,7 @@ pub(crate) struct State {
     tab_swipe: touchpad::TabSwipe,
     shell_poll_cursor: usize,
     next_title_check: Instant,
+    hovered_terminal: Option<PaneId>,
     selecting: Option<terminal_pointer::Drag>,
     terminal_mouse_button: Option<(PaneId, fux_vt::keys::mouse::MouseButton, u16, u16)>,
     /// Drag from the header or with the leader, keeping the grab point under the pointer.
@@ -217,6 +222,8 @@ pub(crate) struct State {
     bar_animation: bar::BarAnimation,
     tab_notice: Option<Instant>,
     notice: Option<(Instant, &'static str)>,
+    /// Panes opened by ExecPopup bindings, with the command each runs (to close it on a second press).
+    command_popups: Vec<(Vec<String>, PaneId)>,
     bar_position: BarPosition,
     status_provider: Option<bar::StatusSource>,
     status_blocks: Vec<status::Block>,
@@ -332,8 +339,14 @@ impl State {
         let bindings = compositor_input::Bindings::resolve(&config.bindings)?;
         let pane_style = PaneStyle::new(&config.compositor.style)?;
         let display_handle = display.handle();
+        if headless {
+            cast::register(&display_handle);
+        }
         let compositor_state = CompositorState::new::<Self>(&display_handle);
-        let shm_state = ShmState::new::<Self>(&display_handle, vec![]);
+        let shm_state = ShmState::new::<Self>(
+            &display_handle,
+            [smithay::reexports::wayland_server::protocol::wl_shm::Format::Abgr8888],
+        );
         let history = if headless {
             Some(History::open_shared(&config.clipboard)?)
         } else {
@@ -452,6 +465,7 @@ impl State {
             closing_panes: HashSet::new(),
             pty_reapers: Vec::new(),
             app_focus: None,
+            fullscreen: None,
             terminal_visible_panes: HashSet::new(),
             window_fade: None,
             pointer_location: None,
@@ -464,6 +478,7 @@ impl State {
             tab_swipe: touchpad::TabSwipe::default(),
             shell_poll_cursor: 0,
             next_title_check: Instant::now(),
+            hovered_terminal: None,
             selecting: None,
             terminal_mouse_button: None,
             dragged_pane: None,
@@ -493,10 +508,12 @@ impl State {
             bar_animation: bar::BarAnimation::default(),
             tab_notice: None,
             notice: None,
+            command_popups: Vec::new(),
             bar_position: config.bar.position,
             status_provider: None,
             bar_command: config.bar.command.clone(),
             attachment: None,
+            cast: cast::Capture::new(&config.pointer),
             viewer,
             render_node: None,
             session_gpu: None,
@@ -692,6 +709,7 @@ impl State {
             return false;
         };
         self.space.visible
+            && self.fullscreen.is_none()
             && (matches!(self.space.drag, Some(space::Drag::Resize { .. })) || {
                 let world = self.space_point(location);
                 self.space
@@ -711,6 +729,8 @@ impl State {
         let location = self.pointer_location?;
         let image = if let Some(viewer) = &self.viewer {
             viewer.cursor.clone()
+        } else if let Some(icon) = self.cast.picker_cursor() {
+            smithay::input::pointer::CursorImageStatus::Named(icon)
         } else if let Some(selection) = &self.space.snapshots {
             use smithay::input::pointer::{CursorIcon, CursorImageStatus};
             CursorImageStatus::Named(if selection.selecting() {
@@ -729,6 +749,10 @@ impl State {
                 .is_some_and(|pointer| pointer.is_grabbed() && pointer.current_focus().is_some())
         {
             self.cursor_image.clone()
+        } else if self.hovered_terminal.is_some() && self.link_modifier() {
+            smithay::input::pointer::CursorImageStatus::Named(
+                smithay::input::pointer::CursorIcon::Pointer,
+            )
         } else {
             smithay::input::pointer::CursorImageStatus::default_named()
         };
@@ -737,12 +761,13 @@ impl State {
 
     fn set_pointer_location(&mut self, location: (f64, f64)) -> (f64, f64) {
         let old = self.pointer_location.replace(location);
-        if (self.tty_pointer.is_some()
-            || matches!(
-                self.cursor_image,
-                smithay::input::pointer::CursorImageStatus::Surface(_)
-            ))
-            && old != Some(location)
+        if old != Some(location)
+            && (self.tty_pointer.is_some()
+                || (self.cast.active() && self.cast.cursor_moved())
+                || matches!(
+                    self.cursor_image,
+                    smithay::input::pointer::CursorImageStatus::Surface(_)
+                ))
         {
             self.request_redraw();
         }
@@ -821,6 +846,7 @@ impl State {
     }
 
     fn return_to_splash(&mut self) -> Result<()> {
+        self.fullscreen = None;
         self.set_app_focus(None);
         self.shell_key_repeat = None;
         self.pane_mode = None;
@@ -921,7 +947,7 @@ impl State {
             };
             return (f64::from(size.0), f64::from(size.1));
         }
-        if self.space.visible {
+        if self.space.visible && self.fullscreen.is_none() {
             return (f64::from(self.output_size.0), f64::from(self.output_size.1));
         }
         let Some(renderer) = self.terminal_renderer.as_ref() else {

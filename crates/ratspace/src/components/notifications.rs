@@ -13,7 +13,7 @@ pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>
     for pane in &snapshot.panes {
         if let Some(approval) = &pane.approval {
             rows.push(Row {
-                key: format!("approval-{}", approval.request),
+                key: format!("approval-{}-{}", pane.id, approval.request),
                 target: pane.id.clone(),
                 review: Some(Kind::Approval(approval.request)),
                 label: format!("{} · Approval", snapshot.title(&pane.id)),

@@ -87,6 +87,7 @@ impl Ledger {
         self.0.push_front((pane, usage));
         Ok(report)
     }
+
     pub fn list(&self, id: Option<&str>) -> Value {
         let mut total = 0;
         let mut sessions = Vec::new();
@@ -106,6 +107,7 @@ impl Ledger {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn exact_decimal_and_idempotent_updates() {
         assert_eq!(micros("2.000001").unwrap(), 2_000_001);

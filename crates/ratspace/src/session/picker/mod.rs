@@ -6,12 +6,9 @@ mod rename;
 use rename::Rename;
 
 use super::{Info, Name, Target};
-use crate::{
-    config::{Config, ThemeConfig},
-    ui::{self, UiPalette},
-};
+use crate::ui::picker::PickerTheme;
 use crossterm::event::{Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
-use ratatui::{layout::Rect, style::Color};
+use ratatui::layout::Rect;
 use ratspace_component::workspace::request;
 use std::{os::unix::net::UnixStream, time::Duration};
 
@@ -98,30 +95,9 @@ pub(crate) struct Picker {
     tick: u8,
 }
 
-struct PickerTheme {
-    ui: UiPalette,
-    accent: Color,
-    available: Color,
-    interval: Option<Duration>,
-}
-
-impl PickerTheme {
-    fn new(theme: &ThemeConfig) -> anyhow::Result<Self> {
-        Ok(Self {
-            ui: UiPalette::new(theme)?,
-            accent: ui::color(&theme.normal.yellow)?,
-            available: ui::color(&theme.normal.green)?,
-            interval: theme.space.interval(),
-        })
-    }
-}
-
 impl Picker {
     pub fn load(mode: Mode, current: Option<Name>, sessions: Vec<Entry>) -> anyhow::Result<Self> {
-        // Keep the picker usable while fixing an invalid configuration.
-        let theme = Config::load()
-            .and_then(|config| PickerTheme::new(&config.theme))
-            .or_else(|_| PickerTheme::new(&Config::builtin()?.theme))?;
+        let theme = PickerTheme::load()?;
         Ok(Self::new(mode, current, sessions, theme))
     }
 
@@ -384,7 +360,7 @@ mod tests {
     }
 
     fn picker(mode: Mode, sessions: Vec<Entry>) -> Picker {
-        let theme = PickerTheme::new(&Config::builtin().unwrap().theme).unwrap();
+        let theme = PickerTheme::new(&crate::config::Config::builtin().unwrap().theme).unwrap();
         Picker::new(mode, None, sessions, theme)
     }
 

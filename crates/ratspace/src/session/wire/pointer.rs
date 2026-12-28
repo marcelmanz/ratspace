@@ -122,6 +122,7 @@ impl Pointer {
 }
 
 pub struct Remote;
+
 impl InputBackend for Remote {
     type Device = WinitVirtualDevice;
     type PointerMotionAbsoluteEvent = Timed<[f64; 2]>;
@@ -149,33 +150,42 @@ impl InputBackend for Remote {
     type TabletToolButtonEvent = UnusedEvent;
     type SwitchToggleEvent = UnusedEvent;
 }
+
 impl<T> Event<Remote> for Timed<T> {
     fn time(&self) -> u64 {
         self.time
     }
+
     fn device(&self) -> WinitVirtualDevice {
         WinitVirtualDevice
     }
 }
+
 impl PointerMotionAbsoluteEvent<Remote> for Timed<[f64; 2]> {}
+
 impl AbsolutePositionEvent<Remote> for Timed<[f64; 2]> {
     fn x(&self) -> f64 {
         self.data[0]
     }
+
     fn y(&self) -> f64 {
         self.data[1]
     }
+
     fn x_transformed(&self, w: i32) -> f64 {
         self.x() * f64::from(w)
     }
+
     fn y_transformed(&self, h: i32) -> f64 {
         self.y() * f64::from(h)
     }
 }
+
 impl PointerButtonEvent<Remote> for Timed<Button> {
     fn button_code(&self) -> u32 {
         self.data.code
     }
+
     fn state(&self) -> ButtonState {
         if self.data.pressed {
             ButtonState::Pressed
@@ -184,16 +194,20 @@ impl PointerButtonEvent<Remote> for Timed<Button> {
         }
     }
 }
+
 impl PointerAxisEvent<Remote> for Timed<Scroll> {
     fn amount(&self, a: Axis) -> Option<f64> {
         self.data.amount[a as usize]
     }
+
     fn amount_v120(&self, a: Axis) -> Option<f64> {
         self.data.v120[a as usize]
     }
+
     fn source(&self) -> AxisSource {
         self.data.source
     }
+
     fn relative_direction(&self, a: Axis) -> AxisRelativeDirection {
         if self.data.inverted[a as usize] {
             AxisRelativeDirection::Inverted
@@ -202,28 +216,36 @@ impl PointerAxisEvent<Remote> for Timed<Scroll> {
         }
     }
 }
+
 impl GestureBeginEvent<Remote> for Timed<u32> {
     fn fingers(&self) -> u32 {
         self.data
     }
 }
+
 impl GesturePinchBeginEvent<Remote> for Timed<u32> {}
+
 impl GestureEndEvent<Remote> for Timed<bool> {
     fn cancelled(&self) -> bool {
         self.data
     }
 }
+
 impl GesturePinchEndEvent<Remote> for Timed<bool> {}
+
 impl GesturePinchUpdateEvent<Remote> for Timed<f64> {
     fn scale(&self) -> f64 {
         self.data
     }
+
     fn delta_x(&self) -> f64 {
         0.
     }
+
     fn delta_y(&self) -> f64 {
         0.
     }
+
     fn rotation(&self) -> f64 {
         0.
     }

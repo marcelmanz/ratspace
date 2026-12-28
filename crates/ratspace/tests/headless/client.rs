@@ -32,6 +32,7 @@ struct Client {
     scale: Option<i32>,
     configured: bool,
     maximized: bool,
+    fullscreen: bool,
     window_size: (i32, i32),
     frames: u32,
     closed: bool,
@@ -87,6 +88,7 @@ pub(super) fn check_initial_size(socket: UnixStream, expected: (i32, i32)) {
         queue.roundtrip(&mut client).unwrap();
         assert_eq!(client.window_size, expected);
         assert_eq!(client.maximized, !fullscreen);
+        assert_eq!(client.fullscreen, fullscreen);
         // The client still expects a reply, even for an unchanged size.
         client.configured = false;
         request();
@@ -104,6 +106,55 @@ pub(super) fn check_initial_size(socket: UnixStream, expected: (i32, i32)) {
         surface.destroy();
         queue.roundtrip(&mut client).unwrap();
     }
+}
+
+#[allow(dead_code)] // Only session tests drive the viewer keyboard.
+pub(super) fn exercise_fullscreen(socket: UnixStream, toggle: impl Fn(), resize: impl Fn()) {
+    let connection = Connection::from_socket(socket).unwrap();
+    let (registry, mut queue) = registry_queue_init::<Client>(&connection).unwrap();
+    let q = queue.handle();
+    let compositor: wl_compositor::WlCompositor = registry.bind(&q, 1..=1, ()).unwrap();
+    let wm: xdg_wm_base::XdgWmBase = registry.bind(&q, 1..=1, ()).unwrap();
+    let surface = compositor.create_surface(&q, ());
+    let xdg = wm.get_xdg_surface(&surface, &q, ());
+    let window = xdg.get_toplevel(&q, ());
+    window.set_maximized();
+    surface.commit();
+    let mut client = Client::default();
+    queue.roundtrip(&mut client).unwrap();
+    let tiled = client.window_size;
+    assert!(
+        tiled.0 < 800 || tiled.1 < 480,
+        "expected a split, got {tiled:?}"
+    );
+    for keyboard in [false, true] {
+        if keyboard {
+            toggle();
+        } else {
+            window.set_fullscreen(None);
+        }
+        wait_for(&mut queue, &mut client, |c| c.fullscreen);
+        assert_eq!(client.window_size, (800, 480));
+        surface.commit();
+        if keyboard {
+            toggle();
+        } else {
+            window.unset_fullscreen();
+        }
+        wait_for(&mut queue, &mut client, |c| !c.fullscreen);
+        assert_eq!(client.window_size, tiled);
+        assert!(client.maximized);
+    }
+    window.set_fullscreen(None);
+    wait_for(&mut queue, &mut client, |c| c.fullscreen);
+    resize();
+    wait_for(&mut queue, &mut client, |c| c.window_size == (1024, 600));
+    assert!(client.fullscreen);
+    // Destroy the player without sending unset_fullscreen first.
+    window.destroy();
+    xdg.destroy();
+    surface.destroy();
+    queue.roundtrip(&mut client).unwrap();
 }
 
 pub(super) fn exercise(socket: UnixStream, inspect: impl FnOnce()) {
@@ -409,9 +460,11 @@ pub(super) fn exercise_children(
 
 delegate_noop!(Client: ignore wl_data_device_manager::WlDataDeviceManager);
 delegate_noop!(Client: ignore wl_data_offer::WlDataOffer);
+
 impl Dispatch<wl_data_device::WlDataDevice, ()> for Client {
     wayland_client::event_created_child!(Client, wl_data_device::WlDataDevice,
         [0 => (wl_data_offer::WlDataOffer, ())]);
+
     fn event(
         state: &mut Self,
         _: &wl_data_device::WlDataDevice,
@@ -488,6 +541,7 @@ impl Dispatch<xdg_popup::XdgPopup, ()> for Client {
         }
     }
 }
+
 delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore xdg_positioner::XdgPositioner);
 
@@ -508,6 +562,9 @@ impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
                 states,
             } => {
                 state.window_size = (width, height);
+                state.fullscreen = states.as_chunks::<4>().0.iter().any(|bytes| {
+                    u32::from_ne_bytes(*bytes) == xdg_toplevel::State::Fullscreen as u32
+                });
                 state.maximized = states.as_chunks::<4>().0.iter().any(|bytes| {
                     u32::from_ne_bytes(*bytes) == xdg_toplevel::State::Maximized as u32
                 });
@@ -528,6 +585,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Client {
     ) {
     }
 }
+
 impl Dispatch<wl_output::WlOutput, ()> for Client {
     fn event(
         state: &mut Self,
@@ -551,6 +609,7 @@ impl Dispatch<wl_output::WlOutput, ()> for Client {
         }
     }
 }
+
 impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
     fn event(
         state: &mut Self,
@@ -566,6 +625,7 @@ impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
         }
     }
 }
+
 impl Dispatch<wl_callback::WlCallback, ()> for Client {
     fn event(
         state: &mut Self,
@@ -578,6 +638,7 @@ impl Dispatch<wl_callback::WlCallback, ()> for Client {
         state.frames += 1;
     }
 }
+
 delegate_noop!(Client: ignore wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_surface::WlSurface);
 delegate_noop!(Client: ignore xdg_wm_base::XdgWmBase);

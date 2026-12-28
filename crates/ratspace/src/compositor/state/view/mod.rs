@@ -1,6 +1,6 @@
 //! A session owns all desktop state. Its viewer owns only the physical output.
 mod host;
-mod surface;
+pub(super) mod surface;
 mod viewer;
 
 use super::State;

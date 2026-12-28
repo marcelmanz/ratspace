@@ -1,8 +1,12 @@
 //! A live desktop belongs to one local compositor, independent of its callers.
+pub(crate) mod discovery;
+pub(crate) mod forward;
 mod launch;
 mod names;
 pub(crate) mod picker;
+pub(crate) mod profiles;
 mod registry;
+pub(crate) mod remote;
 pub(crate) mod resume;
 pub(crate) mod snapshots;
 pub(crate) mod store;
@@ -53,6 +57,7 @@ impl FromStr for Name {
 
 impl TryFrom<String> for Name {
     type Error = &'static str;
+
     fn try_from(value: String) -> Result<Self, Self::Error> {
         value.parse()
     }

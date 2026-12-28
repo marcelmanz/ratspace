@@ -117,7 +117,8 @@ impl State {
         self.notifications_changed();
     }
 
-    fn notifications_changed(&mut self) {
+    pub(super) fn notifications_changed(&mut self) {
+        self.refresh_notice_feeds();
         if let Some(mux) = &mut self.multiplexer {
             for pane in mux
                 .panes_mut()

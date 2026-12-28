@@ -22,8 +22,10 @@ pub(super) fn decode(selection: &[u8], data: Kept<'_>) -> Option<Copied> {
     if data.cut {
         return Some(Copied::TooLarge);
     }
-    let mut encoded = data.bytes.to_vec();
-    encoded.retain(|byte| !byte.is_ascii_whitespace());
+    let mut encoded = std::borrow::Cow::Borrowed(data.bytes);
+    if encoded.iter().any(u8::is_ascii_whitespace) {
+        encoded.to_mut().retain(|byte| !byte.is_ascii_whitespace());
+    }
     let engine = if encoded.ends_with(b"=") {
         STANDARD
     } else {
@@ -50,7 +52,7 @@ mod tests {
     fn clipboard_and_default_selections_accept_optional_padding() {
         let expected = Some(Copied::Text("hi".into()));
         for selection in ["", "c", "pc"] {
-            for data in ["aGk=", "aGk"] {
+            for data in ["aGk=", "aGk", "aG k=\n"] {
                 assert_eq!(
                     decode(selection.as_bytes(), whole(data.as_bytes())),
                     expected

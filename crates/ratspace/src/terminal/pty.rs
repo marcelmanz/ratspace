@@ -58,6 +58,18 @@ pub(crate) struct CommandSpec {
     pub confirm: bool,
 }
 
+impl CommandSpec {
+    pub(crate) fn shell(cwd: std::path::PathBuf) -> Self {
+        Self {
+            cwd,
+            argv: Vec::new(),
+            label: None,
+            resume: false,
+            confirm: false,
+        }
+    }
+}
+
 impl PtySession {
     pub fn process_id(&self) -> Option<u32> {
         self.child.child.process_id()

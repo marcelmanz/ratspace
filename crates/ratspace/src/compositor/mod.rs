@@ -213,6 +213,9 @@ impl Compositor {
                 }
                 next = Some(panes.map_or(next_tick, |due| due.min(next_tick)));
             }
+            if let Some(due) = self.state.publish_streams(now) {
+                next = Some(next.map_or(due, |n| n.min(due)));
+            }
             if let Some(due) = self.state.notification_deadline(now) {
                 next = Some(next.map_or(due, |n| n.min(due)));
             }

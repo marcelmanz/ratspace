@@ -78,6 +78,30 @@ impl State {
         let approved = req.params["approved"]
             .as_bool()
             .ok_or_else(|| RpcError::invalid("expected approved boolean"))?;
+        if let Some(remote) = self
+            .multiplexer
+            .as_ref()
+            .and_then(|m| m.panes().find(|(p, _)| p.external() == id))
+            .and_then(|(_, p)| p.remote())
+        {
+            let (n, _) = remote
+                .approval
+                .as_ref()
+                .filter(|(n, _)| req.params["request"] == *n)
+                .ok_or_else(|| RpcError::not_found("approval"))?;
+            let sender = remote
+                .sender
+                .as_ref()
+                .ok_or_else(|| RpcError::invalid("workspace offline"))?;
+            sender
+                .send(
+                    ratspace_protocol::Kind::Action,
+                    remote.id,
+                    &format!("answer-{n}-{approved}"),
+                )
+                .map_err(|_| RpcError::invalid("workspace unavailable"))?;
+            return Ok(json!({"id":id,"request":n,"approved":approved,"sent":true}));
+        }
         let index = self
             .api
             .approvals

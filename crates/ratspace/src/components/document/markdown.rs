@@ -9,21 +9,27 @@ impl tui_markdown::StyleSheet for MarkdownStyle {
     fn heading(&self, _: u8) -> Style {
         Style::new().fg(BLUE).bold()
     }
+
     fn heading_marker(&self, _: u8) -> &str {
         ""
     }
+
     fn code(&self) -> Style {
         Style::new().fg(GREEN)
     }
+
     fn code_block_fence(&self) -> &str {
         ""
     }
+
     fn link(&self) -> Style {
         Style::new().fg(BLUE).underlined()
     }
+
     fn table_border(&self) -> Style {
         Style::new().fg(MUTED)
     }
+
     fn table_header(&self) -> Style {
         Style::new().fg(BLUE).bold()
     }

@@ -37,6 +37,7 @@ enum Output {
     Stdout,
     Stderr,
 }
+
 enum Wake {
     Data(Output, String),
     Closed,
@@ -106,6 +107,7 @@ impl Runner {
         self.saved_period = None;
         self.due = None;
     }
+
     fn schedule(&mut self) {
         self.due =
             (self.period != 0).then(|| Instant::now() + Duration::from_secs(PERIODS[self.period]));
@@ -115,6 +117,7 @@ impl Runner {
                 .send(due.saturating_duration_since(Instant::now()));
         }
     }
+
     fn start(&mut self) {
         if self.command.trim().is_empty() {
             return;
@@ -154,6 +157,7 @@ impl Runner {
             }
         }
     }
+
     fn wake(&mut self, event: Wake) -> bool {
         match event {
             Wake::Data(kind, ref chunk) => {
@@ -230,6 +234,7 @@ impl Runner {
         }
         true
     }
+
     fn toggle_auto_run(&mut self) {
         if self.command.trim().is_empty() {
             return;
@@ -309,6 +314,7 @@ impl Component for Runner {
             .output(ERRORS)
             .output(EXIT)
     }
+
     fn message(&mut self, msg: &PortMessage) -> bool {
         if ROOT.read(msg).ok().flatten().is_some()
             && let Some(root) = directory()
@@ -329,10 +335,12 @@ impl Component for Runner {
         }
         false
     }
+
     fn disconnected(&mut self, _: &str) -> bool {
         self.stop_automation();
         true
     }
+
     fn event(&mut self, event: Event) -> bool {
         if super::output::shortcut(&event, &["latest", "errors"]) {
             return true;
@@ -419,6 +427,7 @@ impl Component for Runner {
         }
         true
     }
+
     fn render(&mut self, buf: &mut Buffer) {
         let area = buf.area;
         buf.set_style(area, Style::default().bg(PANEL).fg(TEXT));

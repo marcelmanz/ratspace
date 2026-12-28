@@ -16,7 +16,9 @@ use std::{
 };
 
 const QUIET: Duration = Duration::from_millis(300);
+
 pub(super) struct Handle(Arc<AtomicBool>);
+
 impl Drop for Handle {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
@@ -27,6 +29,7 @@ pub(super) struct Filter {
     include: GlobSet,
     exclude: GlobSet,
 }
+
 impl Filter {
     pub(super) fn new(pattern: &str) -> anyhow::Result<Self> {
         let mut yes = GlobSetBuilder::new();
@@ -43,6 +46,7 @@ impl Filter {
             exclude: no.build()?,
         })
     }
+
     pub(super) fn matches(&self, path: &Path) -> bool {
         (self.include.is_empty() || self.include.is_match(path)) && !self.exclude.is_match(path)
     }
@@ -76,6 +80,7 @@ impl Tree {
         }
         false
     }
+
     fn add(&mut self, dir: &Path, initial: bool) -> anyhow::Result<()> {
         if self.stopped.load(Ordering::Relaxed) || self.rules.contains_key(dir) {
             return Ok(());
@@ -112,6 +117,7 @@ impl Tree {
         }
         Ok(())
     }
+
     fn record(&mut self, path: &Path) {
         if let Ok(rel) = path.strip_prefix(&self.root)
             && self.filter.matches(rel)
@@ -122,6 +128,7 @@ impl Tree {
             self.deadline = Instant::now() + QUIET;
         }
     }
+
     fn remove(&mut self, dir: &Path) {
         self.rules.retain(|p, _| {
             if !p.starts_with(dir) {
@@ -131,6 +138,7 @@ impl Tree {
             false
         });
     }
+
     fn update(&mut self, path: PathBuf) -> anyhow::Result<()> {
         if path == self.root && !path.is_dir() {
             anyhow::bail!("Directory removed")
@@ -257,6 +265,7 @@ pub(super) fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn include_and_exclude() {
         let f = Filter::new("**/*.rs Cargo.toml !**/generated/**").unwrap();

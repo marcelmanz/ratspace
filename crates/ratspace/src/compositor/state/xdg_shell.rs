@@ -25,7 +25,10 @@ pub(super) fn set_maximized(surface: &ToplevelSurface, maximized: bool) {
     }
 }
 
-fn window_for_surface<'a>(space: &'a Space<Window>, surface: &WlSurface) -> Option<&'a Window> {
+pub(super) fn window_for_surface<'a>(
+    space: &'a Space<Window>,
+    surface: &WlSurface,
+) -> Option<&'a Window> {
     space.elements().find(|window| {
         window
             .toplevel()
@@ -65,7 +68,9 @@ impl super::State {
         if !initial && self.space.resizing_app() != Some(surface) {
             return;
         }
-        let pane_size = if self.space.visible {
+        let pane_size = if self.fullscreen.as_ref().and_then(|f| f.app.as_ref()) == Some(surface) {
+            self.output_logical_size()
+        } else if self.space.visible {
             self.space_app_size(surface)
         } else {
             self.window_pane_id(surface)

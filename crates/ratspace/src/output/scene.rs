@@ -133,6 +133,24 @@ where
         elements.extend(terminal_element);
         return Ok(elements);
     }
+    let scale = output.current_scale().fractional_scale();
+    if let Some((pixels, rect)) = state
+        .cast_panel()
+        .or_else(|| state.snapshot_panel().map(|p| (p.pixels, p.rect)))
+    {
+        elements.push(OutputElement::Terminal(
+            MemoryRenderBufferRenderElement::from_buffer(
+                renderer,
+                rect.loc.to_f64(),
+                pixels,
+                None,
+                None,
+                Some(rect.size.to_f64().to_logical(scale).to_i32_ceil()),
+                Kind::Unspecified,
+            )
+            .context("upload selection panel")?,
+        ));
+    }
     if let Some(((x, y), CursorImageStatus::Surface(surface))) = state.pointer_cursor()
         && surface.is_alive()
     {
@@ -184,22 +202,10 @@ where
             ));
         }
     }
-    let scale = output.current_scale().fractional_scale();
-    if let Some(panel) = state.snapshot_panel() {
-        elements.push(OutputElement::Terminal(
-            MemoryRenderBufferRenderElement::from_buffer(
-                renderer,
-                panel.rect.loc.to_f64(),
-                panel.pixels,
-                None,
-                None,
-                Some(panel.rect.size.to_f64().to_logical(scale).to_i32_ceil()),
-                Kind::Unspecified,
-            )
-            .context("upload snapshot name")?,
-        ));
-    }
-    if let Some(rect) = state.snapshot_outline(scale) {
+    if let Some(rect) = state
+        .cast_outline()
+        .or_else(|| state.snapshot_outline(scale))
+    {
         use smithay::backend::renderer::{
             element::{Id, solid::SolidColorRenderElement},
             utils::CommitCounter,

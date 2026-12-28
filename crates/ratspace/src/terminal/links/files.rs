@@ -1,4 +1,4 @@
-//! Resolve only the token under a Ctrl+click. Never scan paths while drawing.
+//! Resolve only the token under a modified click. Never scan paths while drawing.
 use super::Terminal;
 use std::path::Path;
 

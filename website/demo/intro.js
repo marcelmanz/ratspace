@@ -48,11 +48,12 @@ async function introduceDesktop() {
   }
   reveal(document.querySelector('.lede'), time - 130)
   reveal(document.querySelector('.links'), time)
+  reveal(document.querySelector('.comparison-link'), time)
   reveal(document.querySelector('.powered'), time + 80)
   const astronaut = document.querySelector('.astronaut')
   astronaut.inert = true
   reveal(astronaut, time + 80).then(() => { astronaut.inert = false })
-  for (const node of document.querySelectorAll('#architecture, #components, #sponsor, footer')) reveal(node, time)
+  for (const node of document.querySelectorAll('#first-look, #architecture, #components, #sponsor, footer')) reveal(node, time)
 
   const events = new AbortController()
   const skip = () => animations.forEach(animation => animation.finish())

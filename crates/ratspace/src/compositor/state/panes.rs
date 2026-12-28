@@ -116,8 +116,14 @@ impl State {
     /// Composes all pane screens into the output-sized terminal pixel buffer.
     pub(super) fn redraw_terminal(&mut self) -> Result<()> {
         self.terminal_dirty = false;
+        if self.fullscreen_lost_focus() {
+            return self.exit_fullscreen();
+        }
         if self.detached() || self.viewing_session() {
             return Ok(());
+        }
+        if self.hovered_terminal.is_some() {
+            self.refresh_link_hover();
         }
         let Some(multiplexer) = &self.multiplexer else {
             return Ok(());
@@ -145,6 +151,19 @@ impl State {
                         &[]
                     },
                 )?;
+        }
+        if let Some(full) = &self.fullscreen {
+            let scale = self.fullscreen_scale();
+            let renderer = self
+                .terminal_renderer
+                .as_mut()
+                .context("terminal renderer not initialized")?;
+            if full.app.is_some() {
+                return renderer.draw_empty_tab(None);
+            }
+            if let Some(pane) = multiplexer.pane(full.pane) {
+                return renderer.draw_fullscreen(full.pane, pane, scale);
+            }
         }
         if self.space.visible {
             let hidden: Vec<_> = self
@@ -213,6 +232,12 @@ impl State {
 
     /// Resizes every pane's VT screen and PTY to match its styled content area.
     pub(in crate::compositor) fn resize_terminal(&mut self) -> Result<()> {
+        if self.fullscreen_lost_focus() {
+            return self.exit_fullscreen();
+        }
+        if self.fullscreen.is_some() {
+            return self.fit_fullscreen();
+        }
         if self.space.visible {
             return self.update_space_placements(true);
         }
@@ -243,16 +268,23 @@ impl State {
 
     /// Converts a pane's full cell area into Wayland logical coordinates.
     pub(super) fn pane_bounds(&self, pane_id: PaneId) -> Option<((i32, i32), Size<i32, Logical>)> {
+        let pane_area = self
+            .pane_arrangement()
+            .into_iter()
+            .find_map(|(id, area)| (id == pane_id).then_some(area))?;
+        self.pane_area_bounds(pane_area)
+    }
+
+    pub(super) fn pane_area_bounds(
+        &self,
+        pane_area: Rect,
+    ) -> Option<((i32, i32), Size<i32, Logical>)> {
         let output = self.output.as_ref()?;
         let output_size = self.desktop.output_geometry(output)?.size;
         let (cols, rows) = self.terminal_size();
         if cols == 0 || rows == 0 || output_size.w <= 0 || output_size.h <= 0 {
             return None;
         }
-        let pane_area = self
-            .pane_arrangement()
-            .into_iter()
-            .find_map(|(id, area)| (id == pane_id).then_some(area))?;
         let project = |start_cell: u16, length: u16, cells: u16, extent: i32| {
             let start_pixel = (i64::from(start_cell) * i64::from(extent) / i64::from(cells)) as i32;
             let end_cell = u32::from(start_cell) + u32::from(length);
@@ -275,6 +307,13 @@ impl State {
         }
         let col = (location.0 / f64::from(output_size.w) * f64::from(cols)).floor() as u16;
         let row = (location.1 / f64::from(output_size.h) * f64::from(rows)).floor() as u16;
+        if let Some(full) = &self.fullscreen {
+            return Some(PaneHit {
+                id: full.pane,
+                offset: (col, row),
+                part: PanePart::Content,
+            });
+        }
         let point = (col, row).into();
         let (id, area) = multiplexer
             .arrange(Rect::new(0, 0, cols, rows))
@@ -377,13 +416,16 @@ impl State {
         {
             return self.request_close_pane(id);
         }
-        self.split_active_pane(Split::Component(Launch {
-            name,
-            scope: Default::default(),
-            confirm: false,
-            file: None,
-            position: None,
-        }))
+        self.split_active_pane(
+            Split::Component(Launch {
+                name,
+                scope: Default::default(),
+                confirm: false,
+                file: None,
+                position: None,
+            }),
+            None,
+        )
     }
 
     /// Inherit only the directory, never the active command or its resume policy.
@@ -393,17 +435,16 @@ impl State {
         while pane.is_window_only() {
             pane = mux.pane(pane.source()?)?;
         }
-        Some(CommandSpec {
-            cwd: pane.working_directory()?,
-            argv: Vec::new(),
-            label: None,
-            resume: false,
-            confirm: false,
-        })
+        Some(CommandSpec::shell(pane.working_directory()?))
     }
 
-    /// Splits the active pane along its longer pixel dimension.
-    pub(super) fn split_active_pane(&mut self, split: Split<'_>) -> Result<()> {
+    /// Splits the active pane: side by side or stacked as `axis` says, or along its longer
+    /// pixel dimension.
+    pub(super) fn split_active_pane(
+        &mut self,
+        split: Split<'_>,
+        axis: Option<SplitAxis>,
+    ) -> Result<()> {
         if self.space.visible
             && self
                 .multiplexer
@@ -430,7 +471,8 @@ impl State {
         } else {
             return Ok(());
         };
-        let axis = SplitAxis::for_pane(active_area, self.output_size, (cols, rows));
+        let axis = axis
+            .unwrap_or_else(|| SplitAxis::for_pane(active_area, self.output_size, (cols, rows)));
         let dimension = match axis {
             SplitAxis::LeftRight => active_area.width,
             SplitAxis::TopBottom => active_area.height,
@@ -754,6 +796,72 @@ impl State {
             self.notice = Some((std::time::Instant::now(), multiplexer.layout_mode().label()));
         }
         self.finish_pane_animation();
+        self.resize_terminal()?;
+        self.request_redraw();
+        Ok(())
+    }
+
+    /// Open an ExecPopup binding's command in a floating pane over the tab, or close the one it
+    /// opened if that's still running here. Its directory is the active pane's. Space places
+    /// panes on its own canvas, so popups open outside it.
+    pub(super) fn toggle_popup(
+        &mut self,
+        argv: &[String],
+        popup: crate::compositor::input::PopupSize,
+    ) -> Result<()> {
+        if self.space.visible {
+            return Ok(());
+        }
+        let Some(mux) = &self.multiplexer else {
+            return Ok(());
+        };
+        self.command_popups
+            .retain(|(_, id)| mux.pane(*id).is_some_and(|pane| pane.is_open()));
+        let tab = mux.active_tab_pane_ids();
+        if let Some(&(_, id)) = self
+            .command_popups
+            .iter()
+            .find(|(command, id)| command == argv && tab.contains(id))
+        {
+            return self.request_close_pane(id);
+        }
+        let Some(cwd) = self
+            .shell_in_active_directory()
+            .map(|spec| spec.cwd)
+            .or_else(dirs::home_dir)
+        else {
+            return Ok(());
+        };
+        let spec = CommandSpec {
+            argv: argv.to_vec(),
+            cwd,
+            label: None,
+            resume: false,
+            confirm: false,
+        };
+        let (cols, rows) = self.terminal_size();
+        let percent = |cells: u16, percent: u8| {
+            (u32::from(cells) * u32::from(percent) / 100).clamp(1, u32::from(cells.max(1))) as u16
+        };
+        let size = (percent(cols, popup.width), percent(rows, popup.height));
+        let content = self.pane_style.inner_area(Rect::new(0, 0, size.0, size.1));
+        let id = mux.next_pane_id();
+        let pane = Pane::spawn(
+            content.width.max(1),
+            content.height.max(1),
+            &self.host,
+            id,
+            Some(&spec),
+        )?;
+        self.begin_pane_animation();
+        self.multiplexer
+            .as_mut()
+            .and_then(|mux| mux.open_floating(pane, size))
+            .context("open popup")?;
+        self.command_popups.push((spec.argv, id));
+        self.api.record(id, "Terminal opened", &argv[0]);
+        self.finish_pane_animation();
+        self.set_app_focus(None);
         self.resize_terminal()?;
         self.request_redraw();
         Ok(())

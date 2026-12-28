@@ -50,15 +50,6 @@ fn is_sensitive(types: &[String]) -> bool {
         .any(|ty| ty.eq_ignore_ascii_case(PASSWORD_MANAGER_HINT))
 }
 
-fn copy_destination(sensitive: bool, host_focused: bool) -> Option<Destination> {
-    match (sensitive, host_focused) {
-        (false, export) => Some(Destination::Capture { export }),
-        // TODO: keep the password manager hint, copypasta can only offer plain text.
-        (true, true) => Some(Destination::Host),
-        (true, false) => None,
-    }
-}
-
 #[derive(Clone)]
 pub(crate) enum Offer {
     Text(Arc<str>),
@@ -67,6 +58,7 @@ pub(crate) enum Offer {
 
 enum Message {
     Copied(u64),
+    Share(u64, String),
     Paste(PaneId, String),
     NotSaved(String),
 }
@@ -76,7 +68,6 @@ pub(super) struct Clipboard {
     ext: ext_data_control::DataControlState,
     staged: staged::Staged,
     client_type: Option<String>,
-    sensitive: bool,
     generation: u64,
     sender: channel::Sender<Message>,
     worker: Worker,
@@ -107,13 +98,19 @@ impl Clipboard {
                         None,
                     );
                 }
+                channel::Event::Msg(Message::Share(generation, text))
+                    if state.clipboard.generation == generation =>
+                {
+                    state.publish_clipboard(text.into())
+                }
                 channel::Event::Msg(Message::Copied(generation))
                     if state.clipboard.generation == generation =>
                 {
-                    let export = state.exports_copies();
-                    if let Some(destination) = copy_destination(state.clipboard.sensitive, export) {
-                        state.read_client(destination);
+                    if !state.viewing_session() && state.sharing_clipboard() {
+                        state.read_client(Destination::Share(generation));
                     }
+                    let export = state.exports_copies();
+                    state.read_client(Destination::Capture { export });
                 }
                 _ => {}
             })
@@ -126,7 +123,6 @@ impl Clipboard {
             ext: ext_data_control::DataControlState::new::<State, _>(display, None, |_| true),
             staged: Default::default(),
             client_type: None,
-            sensitive: false,
             generation: 0,
             worker: Worker::new(sender.clone(), history.clone())?,
             history,
@@ -216,13 +212,19 @@ impl State {
     fn offer(&mut self, offer: Offer) {
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         self.clipboard.client_type = None;
-        self.clipboard.sensitive = false;
         set_data_device_selection(
             &self.display_handle,
             &self.seat,
             TEXT_TYPES.iter().map(|ty| ty.to_string()).collect(),
             offer,
         );
+    }
+
+    pub(super) fn accept_clipboard(&mut self, text: String) {
+        if text.len() > 128 * 1024 {
+            return;
+        }
+        self.offer_text(text.into());
     }
 
     fn exports_copies(&self) -> bool {
@@ -259,7 +261,13 @@ impl State {
             terminal.clear_vi_selection();
             self.queue_terminal_redraw();
         }
-        self.offer_text(text.into());
+        self.copy_text(text);
+    }
+
+    pub(super) fn copy_text(&mut self, text: String) {
+        let text: Arc<str> = text.into();
+        self.publish_clipboard(text.clone());
+        self.offer_text(text);
     }
 
     pub(super) fn paste_selection(&mut self) {
@@ -342,8 +350,7 @@ impl SelectionHandler for State {
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         let types = source.map_or_else(Vec::new, |source| source.mime_types());
         self.clipboard.client_type = preferred_type(&types);
-        self.clipboard.sensitive = is_sensitive(&types);
-        if self.clipboard.client_type.is_some() {
+        if self.clipboard.client_type.is_some() && !is_sensitive(&types) {
             // Smithay installs the new selection after returning from this callback.
             let _ = self
                 .clipboard
@@ -379,11 +386,13 @@ impl wlr_data_control::DataControlHandler for State {
         &self.clipboard.wlr
     }
 }
+
 impl ext_data_control::DataControlHandler for State {
     fn data_control_state(&self) -> &ext_data_control::DataControlState {
         &self.clipboard.ext
     }
 }
+
 smithay::delegate_data_control!(State);
 smithay::delegate_ext_data_control!(State);
 
@@ -406,20 +415,5 @@ mod tests {
         let types = ["text/plain", "x-kde-passwordManagerHint"].map(String::from);
         assert!(is_sensitive(&types));
         assert!(!is_sensitive(&types[..1]));
-    }
-
-    #[test]
-    fn sensitive_copies_are_exported_but_never_recorded() {
-        for export in [false, true] {
-            assert!(matches!(
-                copy_destination(false, export),
-                Some(Destination::Capture { export: exported }) if exported == export
-            ));
-        }
-        assert!(matches!(
-            copy_destination(true, true),
-            Some(Destination::Host)
-        ));
-        assert!(copy_destination(true, false).is_none());
     }
 }

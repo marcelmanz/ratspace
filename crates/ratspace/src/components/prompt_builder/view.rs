@@ -28,6 +28,7 @@ pub(super) fn complete(draft: &str) -> bool {
             .is_some_and(|(key, _)| context::input_label(key).is_some())
     })
 }
+
 pub(super) fn highlight(text: &str) -> Text<'_> {
     Text::from(
         text.split('\n')
@@ -49,6 +50,7 @@ pub(super) fn highlight(text: &str) -> Text<'_> {
             .collect::<Vec<_>>(),
     )
 }
+
 pub(super) fn help(buf: &mut Buffer, scroll: &mut u16) {
     let [body, hint] =
         Layout::vertical([Constraint::Fill(1), Constraint::Length(1)]).areas(buf.area);

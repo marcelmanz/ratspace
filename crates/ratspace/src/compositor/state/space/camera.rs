@@ -95,6 +95,7 @@ impl State {
         self.request_redraw();
         Ok(())
     }
+
     /// Choose a modest zoom around the active pane and its tab.
     pub(super) fn space_default_font(
         &mut self,
@@ -322,6 +323,7 @@ impl State {
             self.animate_space_camera(bounds, font, self.animations.tab);
         }
     }
+
     pub(in crate::compositor::state) fn frame_workflow(
         &mut self,
         places: &[crate::session::store::Placement],

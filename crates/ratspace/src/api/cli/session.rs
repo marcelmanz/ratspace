@@ -24,6 +24,7 @@ pub(crate) struct Start {
 
 #[derive(Args)]
 pub(crate) struct Open {
+    /// Omit to open the picker or get an automatic name with --headless or --json.
     name: Option<Name>,
     /// Initial resolution before a viewer connects.
     #[arg(long, value_name = "WIDTHxHEIGHT")]
@@ -82,7 +83,12 @@ pub(super) fn open(options: Open, json: bool, current: Option<&Path>) -> Result<
     view(info, tty, current)
 }
 
-pub(super) fn attach(name: Option<Name>, tty: bool, current: Option<&Path>) -> Result<()> {
+pub(super) fn attach(
+    name: Option<Name>,
+    tty: bool,
+    tui: bool,
+    current: Option<&Path>,
+) -> Result<()> {
     let info = match name {
         Some(name) => existing(&name)?,
         None => {
@@ -92,20 +98,31 @@ pub(super) fn attach(name: Option<Name>, tty: bool, current: Option<&Path>) -> R
             info
         }
     };
+    if tui {
+        let socket = ratspace_client::local(&info.socket)?;
+        return ratspace_tui::run(
+            ratspace_client::Client::connect(socket)?,
+            &crate::Config::load()?.keyboard.tui_leader,
+        );
+    }
     view(info, tty || crate::output::detect_tty(), current)
 }
 
-fn view(info: Info, tty: bool, current: Option<&Path>) -> Result<()> {
+fn switch(socket: &Path, info: &Info, return_on_detach: bool) -> Result<()> {
     // The viewer already owns the window or VT. Its host socket survives renames.
+    if socket != info.socket {
+        request(
+            UnixStream::connect(socket).context("connect to current session")?,
+            "session.switch",
+            &serde_json::json!({"name": info.name, "return_on_detach": return_on_detach}),
+        )?;
+    }
+    Ok(())
+}
+
+fn view(info: Info, tty: bool, current: Option<&Path>) -> Result<()> {
     if let Some(socket) = current {
-        if socket != info.socket {
-            request(
-                UnixStream::connect(socket).context("connect to current session")?,
-                "session.switch",
-                &serde_json::json!({"name": info.name}),
-            )?;
-        }
-        return Ok(());
+        return switch(socket, &info, false);
     }
     ensure!(
         tty || crate::output::has_display(),
@@ -225,13 +242,142 @@ pub(super) fn run(command: SessionCommand, json: bool) -> Result<()> {
             if json {
                 println!("{}", serde_json::to_string(&sessions)?);
             } else {
-                for info in sessions {
-                    summary(&info);
+                let mut list =
+                    super::table::Listing::new(["Session", "Status", "Size", "PID", "Apps"]);
+                list.hide_below(3, 54);
+                if sessions.iter().any(|info| !info.app_names.is_empty()) {
+                    list.hide_below(4, 44);
+                } else {
+                    list.hide(4);
                 }
+                for info in sessions {
+                    list.row([
+                        info.name.as_str(),
+                        if info.attached {
+                            "Attached"
+                        } else {
+                            "Detached"
+                        },
+                        &format!("{}x{}", info.width, info.height),
+                        &info.pid.to_string(),
+                        &info.app_names.join(", "),
+                    ]);
+                }
+                return list.print("No running sessions.");
             }
             Ok(())
         }
         SessionCommand::Inspect { name } => describe(&existing(&name)?, json),
         SessionCommand::Stop { name } => stop(name, json),
     }
+}
+
+/// A live host may predate the installed CLI. Only retry an explicit
+/// method-not-found response, never a timeout after a possible launch.
+pub(super) fn spawn(
+    stream: UnixStream,
+    params: &serde_json::Value,
+) -> Result<(serde_json::Value, std::io::BufReader<UnixStream>)> {
+    let addr = stream.peer_addr()?;
+    match request(stream, "pane.spawn", params) {
+        Ok(response) => return Ok(response),
+        Err(e) if e.to_string() == "method not found" => {}
+        Err(e) => return Err(e.into()),
+    }
+    let mut params = params.clone();
+    let shell = portable_pty::CommandBuilder::new_default_prog().get_shell();
+    params["argv"] = serde_json::json!([shell]);
+    if params.get("cwd").is_none() {
+        params["cwd"] = serde_json::json!(dirs::home_dir().context("missing home directory")?);
+    }
+    if params.get("tab").is_none() {
+        let (tabs, _) = request(
+            UnixStream::connect_addr(&addr)?,
+            "tab.list",
+            &serde_json::json!({}),
+        )?;
+        if let Some(tab) = tabs
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|t| t["focused"] == true)
+            && let Some(number) = tab["number"].as_str().and_then(|n| n.parse::<usize>().ok())
+        {
+            params["tab"] = serde_json::json!(number);
+        }
+    }
+    Ok(request(
+        UnixStream::connect_addr(&addr)?,
+        "pane.run",
+        &params,
+    )?)
+}
+
+/// SSH runs this restricted stdio bridge as the authenticated Unix user.
+pub(super) fn bridge(name: Name) -> Result<()> {
+    use std::{io, net::Shutdown};
+    let info = session::Host {
+        name: Some(name),
+        ..Default::default()
+    }
+    .launch()?;
+    let mut socket = ratspace_client::local(&info.socket)?;
+    let mut writer = socket.try_clone()?;
+    std::thread::spawn(move || {
+        let _ = io::copy(&mut io::stdin().lock(), &mut writer);
+        let _ = writer.shutdown(Shutdown::Both);
+    });
+    let mut out = io::stdout().lock();
+    let mut block = [0u8; 65536];
+    loop {
+        use io::{Read, Write};
+        let n = socket.read(&mut block)?;
+        if n == 0 {
+            break;
+        }
+        out.write_all(&block[..n])?;
+        out.flush()?;
+    }
+    Ok(())
+}
+
+/// A native viewer gets its own camera, focus and layout. The projection lives
+/// in a regular local session so detaching never kills the remote programs.
+pub(super) fn remote_view(target: &str, tty: bool, current: Option<&Path>) -> Result<()> {
+    let _: ratspace_client::Target = target.parse()?;
+    let tty = tty || crate::output::detect_tty();
+    ensure!(
+        current.is_some() || tty || crate::output::has_display(),
+        "no display available. Use ratspace attach --tui HOST:SESSION"
+    );
+    let info = session::Host {
+        create: true,
+        ..Default::default()
+    }
+    .launch()?;
+    let call =
+        |method, params| request(UnixStream::connect(&info.socket)?, method, &params).map(|r| r.0);
+    let project = || -> Result<()> {
+        let start = call("workspace.snapshot", serde_json::json!({}))?;
+        call(
+            "workspace.import",
+            serde_json::json!({"target":target,"desktop":true,"return_on_detach":current.is_some()}),
+        )?;
+        // Never present the temporary local shell as the remote desktop.
+        if let Some(pane) = start["panes"].as_array().and_then(|a| a.first()) {
+            call("pane.close", serde_json::json!({"id":pane["id"]}))?;
+        }
+        if let Some(socket) = current {
+            switch(socket, &info, true)?;
+        }
+        Ok(())
+    };
+    if let Err(e) = project() {
+        let _ = call("session.stop", serde_json::json!({"name":info.name}));
+        return Err(e);
+    }
+    if current.is_some() {
+        return Ok(());
+    }
+    view(info, tty, None)
 }

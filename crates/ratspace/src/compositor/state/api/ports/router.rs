@@ -14,6 +14,8 @@ pub struct Router {
 
 pub(super) struct Output {
     pub(super) spec: PortSpec,
+    pub(super) peers:
+        FxHashMap<u64, std::sync::mpsc::SyncSender<crate::api::server::stream::Sample>>,
     targets: Vec<PaneId>,
     pub(super) watchers: Vec<Subscriber>,
     sequence: u64,
@@ -24,6 +26,7 @@ impl Output {
     fn new(spec: PortSpec) -> Self {
         Self {
             spec,
+            peers: FxHashMap::default(),
             targets: Vec::new(),
             watchers: Vec::new(),
             sequence: 0,
@@ -42,7 +45,7 @@ impl Output {
     }
 
     pub(super) fn interested(&self) -> bool {
-        !self.targets.is_empty() || !self.watchers.is_empty()
+        !self.peers.is_empty() || !self.targets.is_empty() || !self.watchers.is_empty()
     }
 
     pub(super) fn emit(
@@ -71,7 +74,18 @@ impl Output {
         if self.spec.kind == Kind::State {
             self.latest = Some(message.clone());
         }
+        for tx in self.peers.values() {
+            let _ = tx.try_send(crate::api::server::stream::Sample::Port(
+                source.number(),
+                message.clone(),
+            ));
+        }
         for &target in &self.targets {
+            if mux.pane(source).is_some_and(|p| p.remote().is_some())
+                && mux.pane(target).is_some_and(|p| p.remote().is_some())
+            {
+                continue;
+            }
             if mux
                 .pane(target)
                 .is_some_and(|pane| pane.deliver(Update::Data(message.clone())))
@@ -107,7 +121,7 @@ impl Router {
         )
     }
 
-    pub(super) fn describe(&self, id: PaneId, terminal: bool) -> Ports {
+    pub(in crate::compositor::state::api) fn describe(&self, id: PaneId, terminal: bool) -> Ports {
         let inputs = self.inputs.get(&id).cloned().unwrap_or_default();
         let mut outputs: Vec<_> = self
             .outputs
@@ -145,7 +159,9 @@ impl Router {
     pub(super) fn declare(&mut self, source: PaneId, spec: PortSpec, mux: &Multiplexer) {
         let mut output = Output::new(spec);
         for (&target, inputs) in &self.inputs {
-            if inputs.contains(&output.spec)
+            if !(mux.pane(source).is_some_and(|p| p.remote().is_some())
+                && mux.pane(target).is_some_and(|p| p.remote().is_some()))
+                && inputs.contains(&output.spec)
                 && let Some(pane) = mux.pane(target)
                 && pane.sources.contains(&source)
             {

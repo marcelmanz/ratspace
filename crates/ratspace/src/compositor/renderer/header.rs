@@ -22,6 +22,33 @@ impl UiPalette {
     }
 }
 
+pub(super) struct Title<'a> {
+    text: &'a str,
+    accent: Option<Color>,
+    name_width: u16,
+}
+
+impl<'a> From<&'a str> for Title<'a> {
+    fn from(text: &'a str) -> Self {
+        Self {
+            text,
+            accent: None,
+            name_width: 0,
+        }
+    }
+}
+
+impl<'a> From<&'a Pane> for Title<'a> {
+    fn from(pane: &'a Pane) -> Self {
+        let mut title = Self::from(pane.header_title());
+        if let Some(remote) = pane.remote() {
+            title.accent = Some(remote.profile.color.fg());
+            title.name_width = remote.display_name().cell_width();
+        }
+        title
+    }
+}
+
 impl TerminalRenderer {
     pub(super) fn draw_grid_frame(&mut self, pane: &Pane, area: Rect, active: bool, grabbed: bool) {
         self.pane_style
@@ -36,7 +63,7 @@ impl TerminalRenderer {
                 inner.width,
                 inner.x > area.x,
                 (active, grabbed),
-                pane.header_title(),
+                pane.into(),
                 pane.statuses().indicator(),
             );
         }
@@ -48,7 +75,7 @@ impl TerminalRenderer {
         width: u16,
         framed: bool,
         (focused, selected): (bool, bool),
-        title: &str,
+        title: Title<'_>,
         status: Option<&Report>,
     ) {
         let style = self.ui.header(focused, selected);
@@ -80,7 +107,7 @@ fn draw(
     width: u16,
     caps: Caps,
     style: Style,
-    title: &str,
+    title: Title<'_>,
     status: Option<&Report>,
 ) {
     let end = left + i32::from(width);
@@ -138,20 +165,27 @@ fn draw(
     if x >= limit.min(right) {
         return;
     }
-    let truncated = i32::from(title.cell_width()) > limit - x;
+    let truncated = i32::from(title.text.cell_width()) > limit - x;
     if truncated {
         limit -= 1;
         if limit >= 0 && limit < right {
             cells[(limit as u16, y)].set_symbol("…");
         }
     }
-    for grapheme in Span::raw(title).styled_graphemes(style) {
+    let name_end = x + i32::from(title.name_width);
+    for grapheme in Span::raw(title.text).styled_graphemes(style) {
         let width = i32::from(grapheme.symbol.cell_width());
         if x + width > limit.min(right) {
             break;
         }
         if x >= 0 && width > 0 {
-            cells[(x as u16, y)].set_symbol(grapheme.symbol);
+            let cell = &mut cells[(x as u16, y)];
+            cell.set_symbol(grapheme.symbol);
+            if x < name_end
+                && let Some(color) = title.accent
+            {
+                cell.set_fg(color);
+            }
         }
         x += width;
     }
@@ -171,7 +205,7 @@ mod tests {
             8,
             Caps::None,
             Style::default(),
-            "文abcdef",
+            "文abcdef".into(),
             None,
         );
         assert_eq!(cells[(0, 0)].symbol(), "X");
@@ -186,11 +220,32 @@ mod tests {
             10,
             Caps::None,
             Style::default(),
-            "文abc",
+            "文abc".into(),
             None,
         );
         assert_eq!(cells[(0, 0)].symbol(), " ");
         assert_eq!(cells[(1, 0)].symbol(), "a");
+    }
+
+    #[test]
+    fn remote_accent_stops_after_the_name_when_panned() {
+        let mut cells = Buffer::with_lines(["          "]);
+        draw(
+            &mut cells,
+            (-4, 0),
+            14,
+            Caps::None,
+            Style::default().fg(Color::White),
+            Title {
+                text: "文lab · bash",
+                accent: Some(Color::Cyan),
+                name_width: 5,
+            },
+            None,
+        );
+        assert_eq!(cells[(0, 0)].symbol(), "l");
+        assert_eq!(cells[(2, 0)].fg, Color::Cyan);
+        assert_eq!(cells[(3, 0)].fg, Color::White);
     }
 
     #[test]
@@ -204,7 +259,7 @@ mod tests {
             12,
             Caps::None,
             style,
-            "Preview",
+            "Preview".into(),
             Some(&report),
         );
         assert_eq!(cells[(5, 0)].symbol(), "…");
@@ -217,7 +272,7 @@ mod tests {
             2,
             Caps::None,
             style,
-            "Preview",
+            "Preview".into(),
             Some(&report),
         );
         assert_eq!(cells[(0, 0)].symbol(), "⠿");

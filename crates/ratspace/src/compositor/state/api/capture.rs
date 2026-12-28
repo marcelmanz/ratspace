@@ -20,7 +20,30 @@ use std::cell::RefCell;
 
 pub(super) struct Capture {
     surface: WlSurface,
-    reply: crate::api::server::CaptureReply,
+    reply: Reply,
+}
+
+enum Reply {
+    Screenshot(crate::api::server::CaptureReply),
+    Viewer { peer: u64, pane: u64 },
+}
+
+impl Capture {
+    pub(super) fn viewer(surface: WlSurface, peer: u64, pane: u64) -> Self {
+        Self {
+            surface,
+            reply: Reply::Viewer { peer, pane },
+        }
+    }
+
+    fn finish(self, state: &mut State, result: Result<image::RgbaImage>) {
+        match self.reply {
+            Reply::Screenshot(tx) => {
+                let _ = tx.send(result.map(Screenshot::Window));
+            }
+            Reply::Viewer { peer, pane } => state.stream_picture(peer, pane, result.ok()),
+        }
+    }
 }
 
 impl State {
@@ -49,17 +72,18 @@ impl State {
         if self.api.capture.is_some() {
             return Err(RpcError::new(-32000, "another window capture is pending"));
         }
-        self.api.capture = Some(Capture { surface, reply });
+        self.api.capture = Some(Capture {
+            surface,
+            reply: Reply::Screenshot(reply),
+        });
         self.request_redraw();
         Ok(serde_json::Value::Null)
     }
 
     pub(crate) fn capture_gpu(&mut self, renderer: &mut GlesRenderer) {
         if let Some(job) = self.api.capture.take() {
-            let _ = job.reply.send(
-                self.capture_window::<_, GlesRenderbuffer>(renderer, &job.surface)
-                    .map(Screenshot::Window),
-            );
+            let result = self.capture_window::<_, GlesRenderbuffer>(renderer, &job.surface);
+            job.finish(self, result);
         }
     }
 
@@ -82,7 +106,7 @@ impl State {
                     &job.surface,
                 )
             })();
-            let _ = job.reply.send(result.map(Screenshot::Window));
+            job.finish(self, result);
         }
     }
 

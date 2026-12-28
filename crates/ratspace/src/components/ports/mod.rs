@@ -6,6 +6,7 @@ use ratspace_component::workspace::Scope;
 use rustc_hash::FxHashMap;
 
 use super::processes::roots;
+
 pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>> {
     let roots = roots(snapshot, scope);
     if roots.is_empty() && scope == Scope::Pane {

@@ -16,11 +16,16 @@ pub(crate) struct PaneHost {
 
 impl PaneHost {
     pub(super) fn set_pane_env(&self, command: &mut Command, id: super::PaneId) {
+        self.set_workspace_env(command);
+        command.env("RATSPACE_PANE", id.external());
+    }
+
+    fn set_workspace_env(&self, command: &mut Command) {
         command
             .envs(&self.environment)
             .env_remove("WAYLAND_SOCKET")
             .env("WAYLAND_DISPLAY", &self.display)
-            .env("RATSPACE_PANE", id.external());
+            .env_remove("RATSPACE_PANE");
         if self.headless {
             command.env_remove("DISPLAY");
         }
@@ -29,17 +34,30 @@ impl PaneHost {
     /// Open with the desktop's handler, outside the shell and the compositor loop.
     pub fn open_web_link(&self, id: super::PaneId, uri: &str) {
         let mut command = Command::new("xdg-open");
-        self.set_pane_env(&mut command, id);
-        command.arg(uri).stdin(Stdio::null()).stdout(Stdio::null());
+        command.arg(uri);
+        self.run_background(Some(id), command);
+    }
+
+    /// Wait off the event loop so long-lived programs never block input or become zombies.
+    pub(crate) fn run_background(&self, id: Option<super::PaneId>, mut command: Command) {
+        match id {
+            Some(id) => self.set_pane_env(&mut command, id),
+            None => self.set_workspace_env(&mut command),
+        }
+        command.stdin(Stdio::null()).stdout(Stdio::null());
         if let Err(error) = std::thread::Builder::new()
-            .name("ratspace-open".into())
-            .spawn(move || match command.status() {
-                Ok(status) if status.success() => {}
-                Ok(status) => eprintln!("ratspace: xdg-open exited with {status}"),
-                Err(error) => eprintln!("ratspace: run xdg-open: {error}"),
+            .name("ratspace-exec".into())
+            .spawn(move || {
+                let status = command.status();
+                let program = command.get_program().to_string_lossy();
+                match status {
+                    Ok(status) if status.success() => {}
+                    Ok(status) => eprintln!("ratspace: {program} exited with {status}"),
+                    Err(error) => eprintln!("ratspace: run {program}: {error}"),
+                }
             })
         {
-            eprintln!("ratspace: open link: {error}");
+            eprintln!("ratspace: launch command: {error}");
         }
     }
 

@@ -20,7 +20,7 @@ impl State {
             if !space.saved.is_empty()
                 && let Some(mux) = &self.multiplexer
             {
-                for (index, panes) in spaced_tabs(mux.space_tabs(Rect::new(0, 0, cols, rows))) {
+                for (index, panes) in spaced_tabs(mux, Rect::new(0, 0, cols, rows)) {
                     if space
                         .saved_layout
                         .get(index)
@@ -87,7 +87,7 @@ impl State {
         let Some(mux) = &self.multiplexer else {
             return Ok(());
         };
-        self.space.saved_layout = spaced_tabs(mux.space_tabs(Rect::new(0, 0, cols, rows)));
+        self.space.saved_layout = spaced_tabs(mux, Rect::new(0, 0, cols, rows));
         self.space.saved_camera = saved.camera;
         if !saved.frames.is_empty() {
             let names = crate::session::snapshots::list().unwrap_or_default();

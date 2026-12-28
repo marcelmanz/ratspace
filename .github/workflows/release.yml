@@ -28,7 +28,7 @@ jobs:
       - name: Build with TTY support
         run: |
           rustup update stable --no-self-update
-          cargo +stable build --locked --release --package ratspace --features tty
+          cargo +stable build --locked --release --package ratspace
 
       - name: Package Linux x86-64 binary
         run: |

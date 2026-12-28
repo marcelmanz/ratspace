@@ -1,5 +1,6 @@
 //! Typed component traffic is separate from the coalesced workspace event feed.
 //! Nothing here is checkpointed. Only the links survive a restart.
+mod remote;
 mod router;
 mod validate;
 

@@ -31,8 +31,12 @@ impl Bindings {
                 .keys
                 .iter()
                 .chain(&movement.keys)
-                .any(|b| b.component.is_some()),
-            "component shortcuts belong in multiplexer or space bindings"
+                .any(|b| b.component.is_some() || b.command.is_some()),
+            "component and command shortcuts belong in multiplexer or space bindings"
+        );
+        anyhow::ensure!(
+            !space.keys.iter().any(|b| b.popup.is_some()),
+            "ExecPopup shortcuts belong in multiplexer bindings"
         );
         Ok(Self {
             terminal,
@@ -44,9 +48,18 @@ impl Bindings {
     }
 }
 
+/// Percentages of the current workspace.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PopupSize {
+    pub(super) width: u8,
+    pub(super) height: u8,
+}
+
 /// A validated multiplexer key binding ready for input matching.
 pub(super) struct KeyBinding {
     pub(super) component: Option<String>,
+    pub(super) command: Option<Vec<String>>,
+    pub(super) popup: Option<PopupSize>,
     /// Key code that triggers this action.
     pub(super) key: KeyCode,
     /// Modifiers required with the key.
@@ -86,15 +99,17 @@ pub(super) fn terminal_bindings(
 ) -> Result<Vec<KeyBinding>> {
     let Some(list) = list else {
         return Ok([
-            ('c', MultiplexerAction::Copy),
-            ('v', MultiplexerAction::Paste),
-            (' ', MultiplexerAction::ToggleViMode),
+            ('c', KeyModifiers::ALT, MultiplexerAction::Copy),
+            ('v', KeyModifiers::ALT, MultiplexerAction::Paste),
+            (' ', KeyModifiers::SHIFT, MultiplexerAction::ToggleViMode),
         ]
         .into_iter()
-        .map(|(key, action)| KeyBinding {
+        .map(|(key, modifier, action)| KeyBinding {
             component: None,
+            command: None,
+            popup: None,
             key: KeyCode::Char(key),
-            modifiers: KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+            modifiers: KeyModifiers::CONTROL | modifier,
             action,
         })
         .collect());
@@ -146,7 +161,23 @@ fn resolve_bindings(
             (Some(_), _) => bail!("component is only valid for ToggleComponent"),
             _ => {}
         }
+        if matches!(
+            binding.action,
+            MultiplexerAction::Exec | MultiplexerAction::ExecPopup
+        ) {
+            let args = binding.command.as_deref().unwrap_or_default();
+            if args.first().is_none_or(|program| program.trim().is_empty()) {
+                bail!("{:?} requires a command", binding.action);
+            }
+            if args.iter().any(|arg| arg.contains('\0')) {
+                bail!("command must not contain NUL bytes");
+            }
+        } else if binding.command.is_some() {
+            bail!("command is only valid for Exec and ExecPopup");
+        }
         resolved.push(KeyBinding {
+            command: binding.command.clone(),
+            popup: popup_size(binding)?,
             component: binding.component.clone(),
             key,
             modifiers,
@@ -154,6 +185,26 @@ fn resolve_bindings(
         });
     }
     Ok(resolved)
+}
+
+fn popup_size(binding: &MultiplexerBinding) -> Result<Option<PopupSize>> {
+    if binding.action != MultiplexerAction::ExecPopup {
+        if binding.width.is_some() || binding.height.is_some() {
+            bail!("width and height are only valid for ExecPopup");
+        }
+        return Ok(None);
+    }
+    let percent = |value: Option<u8>, name: &str| {
+        let value = value.unwrap_or(80);
+        if !(10..=100).contains(&value) {
+            bail!("ExecPopup {name} must be between 10 and 100 (percent)");
+        }
+        Ok(value)
+    };
+    Ok(Some(PopupSize {
+        width: percent(binding.width, "width")?,
+        height: percent(binding.height, "height")?,
+    }))
 }
 
 /// Keyboard modes that temporarily take over pane input.
@@ -428,6 +479,88 @@ mod tests {
     }
 
     #[test]
+    fn documented_split_keys_fit_beside_the_defaults() {
+        // The bindings configuration.md suggests, added to the default list.
+        let mut config: Config =
+            toml::from_str(include_str!("../../config/ratspace.toml")).unwrap();
+        for binding in [
+            r#"key = "v"
+               action = "SplitRight""#,
+            r#"key = "s"
+               action = "SplitDown""#,
+        ] {
+            config
+                .bindings
+                .multiplexer
+                .keys
+                .push(toml::from_str(binding).unwrap());
+        }
+        let mux = ModeBindings::resolve(&config.bindings.multiplexer).unwrap();
+        let action = |c| {
+            mux.keys
+                .iter()
+                .find(|b| b.key == KeyCode::Char(c) && b.modifiers == mux.leader)
+                .map(|b| b.action)
+        };
+        assert_eq!(action('v'), Some(MultiplexerAction::SplitRight));
+        assert_eq!(action('s'), Some(MultiplexerAction::SplitDown));
+    }
+
+    #[test]
+    fn popups_need_a_command_and_sane_sizes() {
+        let resolve = |keys: &str| {
+            let config: crate::config::LeaderBindings =
+                toml::from_str(&format!("keys = [{keys}]")).unwrap();
+            ModeBindings::resolve(&config).map(|mode| mode.keys)
+        };
+        let keys = resolve(
+            r#"{ key = "g", action = "ExecPopup", command = ["lazygit"] },
+               { key = "s", action = "ExecPopup", command = ["systemctl-tui", "--user"], width = 90, height = 60 }"#,
+        )
+        .unwrap();
+        assert_eq!(
+            keys[0].popup,
+            Some(super::PopupSize {
+                width: 80,
+                height: 80
+            })
+        );
+        let second = keys[1].popup.as_ref().unwrap();
+        assert_eq!((second.width, second.height), (90, 60));
+        assert_eq!(
+            keys[1].command.as_ref().unwrap().as_slice(),
+            ["systemctl-tui", "--user"]
+        );
+
+        for bad in [
+            r#"{ key = "g", action = "ExecPopup" }"#,
+            r#"{ key = "g", action = "ExecPopup", command = [" "] }"#,
+            r#"{ key = "g", action = "ExecPopup", command = ["a\u0000b"] }"#,
+            r#"{ key = "g", action = "ExecPopup", command = ["htop"], width = 5 }"#,
+            r#"{ key = "g", action = "ExecPopup", command = ["htop"], height = 101 }"#,
+            r#"{ key = "g", action = "Exec", command = ["htop"], height = 80 }"#,
+            r#"{ key = "g", action = "NewPane", command = ["htop"] }"#,
+            r#"{ key = "g", action = "NewPane", width = 50 }"#,
+        ] {
+            assert!(resolve(bad).is_err(), "{bad} should be rejected");
+        }
+    }
+
+    #[test]
+    fn popups_are_only_available_in_multiplexer_bindings() {
+        for mode in ["resize", "move", "space"] {
+            let config = toml::from_str(&format!(
+                r#"
+                [{mode}]
+                keys = [{{ key = "g", action = "ExecPopup", command = ["lazygit"] }}]
+            "#
+            ))
+            .unwrap();
+            assert!(super::Bindings::resolve(&config).is_err(), "{mode}");
+        }
+    }
+
+    #[test]
     fn shift_tab_resolves_to_back_tab() {
         use smithay::input::keyboard::Keysym;
         assert_eq!(
@@ -454,6 +587,20 @@ mod tests {
             (Keysym::KP_4, KeyCode::Char('4')),
         ] {
             assert_eq!(super::crossterm_key(keypad), Some(key));
+        }
+    }
+
+    #[test]
+    fn exec_requires_an_executable_and_literal_arguments() {
+        for invalid in [
+            r#"{ key = "v", action = "Exec" }"#,
+            r#"{ key = "v", action = "Exec", command = [] }"#,
+            r#"{ key = "v", action = "Exec", command = [" "] }"#,
+            r#"{ key = "v", action = "Exec", command = ["vpn.sh", "a\u0000b"] }"#,
+            r#"{ key = "v", action = "NewPane", command = ["vpn.sh"] }"#,
+        ] {
+            let config = toml::from_str(&format!("keys = [{invalid}]")).unwrap();
+            assert!(ModeBindings::resolve(&config).is_err(), "{invalid}");
         }
     }
 

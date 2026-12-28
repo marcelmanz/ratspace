@@ -14,9 +14,11 @@ pub(super) fn regular(path: &Path) -> Result<std::fs::File> {
     ensure!(f.metadata()?.is_file(), "Select a regular file");
     Ok(f)
 }
+
 pub(super) fn png(path: &Path) -> Result<DynamicImage> {
     decode(path)
 }
+
 pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
     let file = regular(path)?;
     ensure!(
@@ -31,6 +33,7 @@ pub(super) fn decode(path: &Path) -> Result<DynamicImage> {
     reader.limits(limits);
     Ok(reader.decode()?)
 }
+
 pub(super) fn save(image: image::RgbaImage) -> Result<String> {
     Ok(serde_json::from_value(
         crate::api::server::save_capture(image)?["path"].take(),
@@ -45,6 +48,7 @@ pub(super) struct Region {
     pub w: u32,
     pub h: u32,
 }
+
 impl Default for Region {
     fn default() -> Self {
         Self {
@@ -55,6 +59,7 @@ impl Default for Region {
         }
     }
 }
+
 impl Region {
     pub fn bounds(self, width: u32, height: u32) -> (u32, u32, u32, u32) {
         let x = self.x * width / 100;
@@ -66,6 +71,7 @@ impl Region {
             ((self.y + self.h) * height).div_ceil(100) - y,
         )
     }
+
     pub fn adjust(&mut self, code: KeyCode, resize: bool) -> bool {
         let (dx, dy) = match code {
             KeyCode::Left => (-5, 0),
@@ -84,6 +90,7 @@ impl Region {
         true
     }
 }
+
 pub(super) use ratspace_component::protocol::Image;
 
 /// Keep a single reusable raster for ordinary draws. Crop editing uses a smaller
@@ -116,6 +123,7 @@ pub(super) fn prepare(image: &DynamicImage, region: Option<Region>) -> Image {
         pixels: rgba.into_raw().into(),
     }
 }
+
 pub(super) fn draw(image: &Image, body: Rect) {
     if !body.is_empty() {
         ratspace_component::protocol::draw_image(Image {
@@ -145,6 +153,7 @@ pub(super) fn patch_lines(patch: &str) -> Vec<Line<'static>> {
 /// and paths received from another pane are never registered here.
 #[derive(Default)]
 pub(super) struct Recent(std::collections::VecDeque<String>);
+
 impl Recent {
     pub fn remember(&mut self, path: &str) {
         self.0.push_back(path.into());

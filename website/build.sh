@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 out=../target/website
 mdbook build
 cp install.sh ../crates/ratspace/config/ratspace.toml "$out/"
-cp -R index.html style.css site.js assets architecture components demo "$out/"
+cp -R index.html style.css site.js assets architecture components demo first-look "$out/"
 
 cp ../crates/ratspace/src/notifications/sky.json "$out/demo/"
 

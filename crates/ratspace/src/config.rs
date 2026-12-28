@@ -213,6 +213,7 @@ pub(crate) struct FontConfig {
 #[derive(Debug, Deserialize)]
 #[serde(default)]
 pub(crate) struct KeyboardConfig {
+    pub(crate) tui_leader: String,
     /// XKB layout; if empty, defaults to XKB_DEFAULT_LAYOUT or the system default.
     pub(crate) layout: String,
     /// Delay in milliseconds before a held key begins repeating.
@@ -225,6 +226,7 @@ impl Default for KeyboardConfig {
     fn default() -> Self {
         Self {
             layout: String::new(),
+            tui_leader: "alt".into(),
             repeat_delay: 200,
             repeat_rate: 25,
         }
@@ -394,6 +396,8 @@ pub(crate) struct MultiplexerBinding {
     /// Built-in component name or executable for ToggleComponent.
     #[serde(default)]
     pub(crate) component: Option<String>,
+    /// Executable followed by literal arguments.
+    pub(crate) command: Option<Vec<String>>,
     /// Key that triggers the configured action.
     pub(crate) key: String,
     /// Additional modifiers required for this binding.
@@ -401,4 +405,7 @@ pub(crate) struct MultiplexerBinding {
     pub(crate) with: String,
     /// Action to invoke when this key combination is pressed.
     pub(crate) action: MultiplexerAction,
+    /// ExecPopup dimensions in percent of the workspace.
+    pub(crate) width: Option<u8>,
+    pub(crate) height: Option<u8>,
 }

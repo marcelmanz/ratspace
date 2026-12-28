@@ -56,7 +56,7 @@ impl Builder {
         let mut sources = vec![];
         let mut destinations = vec![];
         for input in inputs {
-            if input.component.is_none() && !input.dialog && input.app.is_none() {
+            if input.is_terminal() {
                 destinations.push(input.id.clone());
                 sources.push(Source::Terminal(input.id, input.title));
             }
@@ -69,6 +69,9 @@ impl Builder {
                 {
                     sources.push(Source::Text(key, value.into()));
                 }
+            }
+            if input.remote.is_some() {
+                continue;
             }
             for key in ["file", "screenshot"] {
                 if key == "file"
@@ -146,6 +149,7 @@ impl Builder {
             .filter(|s| !s.is_empty())
             .unwrap_or("Terminal")
     }
+
     fn resolve(&mut self) {
         if self.help || !self.draft.contains("{{") || !view::complete(&self.draft) {
             return;
@@ -183,10 +187,7 @@ impl Builder {
                 && let Some(id) = &self.target
             {
                 anyhow::ensure!(
-                    inputs.iter().any(|i| i.component.is_none()
-                        && !i.dialog
-                        && i.app.is_none()
-                        && i.id == *id),
+                    inputs.iter().any(|i| i.is_terminal() && i.id == *id),
                     "Destination disconnected"
                 );
             }
@@ -279,15 +280,19 @@ impl Component for Builder {
             .input(TEXT_INPUT)
             .output(PROMPT)
     }
+
     fn message(&mut self, _: &PortMessage) -> bool {
         self.refresh()
     }
+
     fn disconnected(&mut self, _: &str) -> bool {
         self.refresh()
     }
+
     fn tick(&mut self) -> bool {
         self.refresh()
     }
+
     fn event(&mut self, event: Event) -> bool {
         let key = match event {
             Event::FocusGained => return self.refresh(),

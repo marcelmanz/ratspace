@@ -43,6 +43,7 @@ fn recent(name: &str) -> Option<std::path::PathBuf> {
             .join(format!("component-{}", name.replace('/', "%2F"))),
     )
 }
+
 pub(crate) fn remember(name: &str) {
     if name == "picker" || !super::Builtin::recognizes(name) {
         return;

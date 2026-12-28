@@ -14,7 +14,9 @@ impl Sample {
     pub fn from(input: &Input) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
         let get = |key: &str| input.state.get(key)?.as_str().filter(|s| !s.is_empty());
-        if let Some(path) = get("screenshot").or_else(|| get("file")) {
+        if input.remote.is_none()
+            && let Some(path) = get("screenshot").or_else(|| get("file"))
+        {
             let path = PathBuf::from(path);
             if !path.is_absolute() {
                 return None;
@@ -29,6 +31,7 @@ impl Sample {
             .or_else(|| get("latest"))
             .map(|s| Self::Text(s.into()))
     }
+
     pub fn load(&self) -> Result<Content> {
         let path = match self {
             Self::Text(s) => return Ok(Content::Text(s.clone())),
@@ -62,10 +65,12 @@ pub(super) enum Content {
     Text(String),
     Pixels(RgbaImage),
 }
+
 pub(super) struct ResultView {
     pub patch: String,
     pub image: Option<RgbaImage>,
 }
+
 pub(super) fn compare(first: &Content, last: &Content) -> Result<ResultView> {
     match (first, last) {
         (Content::Text(a), Content::Text(b)) => {

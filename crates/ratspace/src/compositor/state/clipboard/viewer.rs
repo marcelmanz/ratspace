@@ -26,10 +26,12 @@ impl Bridge {
 }
 
 type ClipboardResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
 impl copypasta::ClipboardProvider for Bridge {
     fn get_contents(&mut self) -> ClipboardResult<String> {
         Ok(transfer::read_client(self.request(Reply::ReadClipboard)?)?)
     }
+
     fn set_contents(&mut self, text: String) -> ClipboardResult<()> {
         Ok(transfer::write_client(
             self.request(Reply::WriteClipboard)?.into(),
@@ -46,9 +48,11 @@ impl State {
         self.clipboard.worker.install(Box::new(Bridge(peer)));
         self.clipboard.viewer = true;
     }
+
     pub(in crate::compositor::state) fn remove_viewer_clipboard(&mut self) {
         self.clipboard.viewer = false;
     }
+
     pub(in crate::compositor::state) fn transfer_viewer_clipboard(&self, fd: OwnedFd, read: bool) {
         if !self.clipboard.host_focused {
             return;

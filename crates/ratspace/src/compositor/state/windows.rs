@@ -127,7 +127,7 @@ impl State {
         previous_tab: bool,
         geometry: Size<i32, Logical>,
     ) -> WindowFit {
-        if previous_tab || !self.space.visible {
+        if previous_tab || !self.space.visible || self.fullscreen.is_some() {
             WindowFit::Center
         } else if self.space.transition.is_none()
             && super::xdg_shell::clip_during_resize(
@@ -144,19 +144,35 @@ impl State {
         }
     }
 
-    pub(super) fn window_mapping(&self, window: &Window) -> Option<WindowMapping> {
-        let surface = window.toplevel()?.wl_surface();
-        let (location, size) = if self.space.visible {
+    // Drawing and pointer hit testing must use exactly the same transform.
+    fn presented_bounds(
+        &self,
+        surface: &WlSurface,
+        pane: PaneId,
+    ) -> Option<Rectangle<i32, Logical>> {
+        if let Some(full) = &self.fullscreen {
+            if full.app.as_ref() != Some(surface) {
+                return None;
+            }
+            return Some(Rectangle::from_size(self.output_logical_size()?));
+        }
+        let (origin, size) = if self.space.visible {
             self.space_app_bounds(surface)?
         } else {
-            self.pane_bounds(self.window_pane_id(surface)?)?
+            self.pane_bounds(pane)?
         };
+        Some(Rectangle::new(origin.into(), size))
+    }
+
+    pub(super) fn window_mapping(&self, window: &Window) -> Option<WindowMapping> {
+        let surface = window.toplevel()?.wl_surface();
+        let bounds = self.presented_bounds(surface, self.window_pane_id(surface)?)?;
         let scale = self.output.as_ref()?.current_scale().fractional_scale();
         let geometry = window.geometry();
         WindowMapping::new(
             geometry,
-            location,
-            size,
+            bounds.loc.into(),
+            bounds.size,
             scale,
             self.window_fit(surface, false, geometry.size),
         )
@@ -182,6 +198,9 @@ impl State {
         let Some(id) = self.window_pane_id(surface) else {
             return true;
         };
+        if let Some(full) = &self.fullscreen {
+            return full.app.as_ref() == Some(surface);
+        }
         if self.terminal_visible_panes.contains(&id) {
             return false;
         }
@@ -214,6 +233,15 @@ impl State {
         let scale = Scale::from(output_scale);
         let mut elements = Vec::new();
         let mut windows: Vec<_> = self.desktop.elements().rev().cloned().collect();
+        if windows.is_empty() {
+            return elements;
+        }
+        // Sample animated geometry once so the app and its occluders agree.
+        let arrangement = if previous_tab || self.space.visible || self.fullscreen.is_some() {
+            Vec::new()
+        } else {
+            self.pane_arrangement()
+        };
         windows.sort_by_key(|window| {
             if previous_tab {
                 let floating = window.toplevel().is_some_and(|toplevel| {
@@ -276,18 +304,28 @@ impl State {
             {
                 continue;
             }
+            let mut above = &[][..];
             let bounds_for_view = if previous_tab {
                 self.tab_transition.as_ref().and_then(|tab| {
                     tab.windows.iter().find_map(|(old_surface, bounds, _)| {
-                        (old_surface == &surface).then_some(*bounds)
+                        (old_surface == &surface).then(|| Rectangle::new(bounds.0.into(), bounds.1))
                     })
                 })
-            } else if self.space.visible {
-                self.space_app_bounds(&surface)
+            } else if self.space.visible || self.fullscreen.is_some() {
+                self.presented_bounds(&surface, pane_id)
             } else {
-                self.pane_bounds(pane_id)
+                let Some(index) = arrangement.iter().position(|(id, _)| *id == pane_id) else {
+                    continue;
+                };
+                above = &arrangement[index + 1..];
+                self.pane_area_bounds(arrangement[index].1)
+                    .map(|(origin, size)| Rectangle::new(origin.into(), size))
             };
-            let Some((pane_location, pane_size)) = bounds_for_view else {
+            let Some(Rectangle {
+                loc: pane_location,
+                size: pane_size,
+            }) = bounds_for_view
+            else {
                 continue;
             };
             let bounds = window.geometry();
@@ -295,7 +333,6 @@ impl State {
                 continue;
             }
 
-            let pane_location = Point::<i32, Logical>::from(pane_location);
             let pane_location_physical = pane_location.to_physical_precise_round(scale);
             let pane_size_physical = pane_size.to_physical_precise_round(scale);
             let constrain = Rectangle::new(pane_location_physical, pane_size_physical);
@@ -312,7 +349,7 @@ impl State {
             let render_location = (pane_location - bounds.loc).to_physical_precise_round(scale);
 
             let mut visible = vec![constrain];
-            if !previous_tab && self.space.visible {
+            if !previous_tab && self.space.visible && self.fullscreen.is_none() {
                 let app_index = self
                     .space
                     .items
@@ -361,12 +398,16 @@ impl State {
                     }
                 }
             }
-            if !previous_tab && !self.space.visible {
-                for id in self.floating_panes_above(pane_id) {
+            if let Some(mux) = &self.multiplexer {
+                // Floating panes form the tail of the arrangement, in paint order.
+                for &(id, area) in above.iter().rev() {
+                    if !mux.pane_is_floating(id) || visible.is_empty() {
+                        break;
+                    }
                     if self.focused_window_for_pane(id).is_some() {
                         continue;
                     }
-                    let Some((location, size)) = self.pane_bounds(id) else {
+                    let Some((location, size)) = self.pane_area_bounds(area) else {
                         continue;
                     };
                     let location = Point::<i32, Logical>::from(location);
@@ -435,6 +476,13 @@ impl State {
     }
 
     pub(super) fn update_space_placements(&mut self, resize_apps: bool) -> Result<()> {
+        if self.fullscreen.is_some() {
+            return if resize_apps {
+                self.resize_terminal()
+            } else {
+                Ok(())
+            };
+        }
         if resize_apps {
             for item in &self.space.items {
                 let super::space::Target::Terminal(id) = item.target else {

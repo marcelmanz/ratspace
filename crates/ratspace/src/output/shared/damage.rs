@@ -47,6 +47,7 @@ pub(super) fn validate(size: (i32, i32), regions: &[[i32; 4]]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn only_split_sparse_frames() {
         let a = Rect::new((0, 0).into(), (10, 10).into());

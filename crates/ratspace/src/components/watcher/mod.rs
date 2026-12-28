@@ -15,6 +15,7 @@ enum Wake {
     Saved(Vec<PathBuf>),
     Failed(String),
 }
+
 struct Watcher {
     events: EventSender<(u64, Wake)>,
     generation: u64,
@@ -27,6 +28,7 @@ struct Watcher {
     history: VecDeque<String>,
     message: String,
 }
+
 pub(super) fn run() -> anyhow::Result<()> {
     let root = directory().unwrap_or(std::env::current_dir()?);
     ratspace_component::run_with_events(
@@ -50,6 +52,7 @@ pub(super) fn run() -> anyhow::Result<()> {
     )?;
     Ok(())
 }
+
 impl Watcher {
     fn follow_directory(&mut self) -> bool {
         if let Some(root) = directory()
@@ -67,6 +70,7 @@ impl Watcher {
         }
         false
     }
+
     fn test(&mut self) {
         self.offset = 0;
         self.generation += 1;
@@ -76,6 +80,7 @@ impl Watcher {
             .tester
             .send((self.generation, self.root.clone(), self.pattern.clone()));
     }
+
     fn start(&mut self) {
         self.select_all = false;
         self.history.clear();
@@ -95,6 +100,7 @@ impl Watcher {
             Err(e) => self.message = e.to_string(),
         }
     }
+
     fn wake(&mut self, (generation, event): (u64, Wake)) -> bool {
         if generation != self.generation
             || (self.watch.is_none() && !matches!(event, Wake::Matches(_)))
@@ -169,6 +175,7 @@ impl Watcher {
         true
     }
 }
+
 impl Component for Watcher {
     fn snapshot_config(&self) -> serde_json::Value {
         serde_json::json!({"pattern": self.pattern, "watching": self.watch.is_some()})
@@ -193,9 +200,11 @@ impl Component for Watcher {
     fn ports(&self) -> Ports {
         Ports::new().output(ROOT).output(CHANGED)
     }
+
     fn tick(&mut self) -> bool {
         self.watch.is_none() && self.follow_directory()
     }
+
     fn event(&mut self, event: Event) -> bool {
         if super::output::shortcut(&event, &["root"]) {
             return true;
@@ -254,6 +263,7 @@ impl Component for Watcher {
         self.test();
         true
     }
+
     fn render(&mut self, buf: &mut Buffer) {
         let area = buf.area;
         buf.set_style(area, Style::default().bg(PANEL).fg(TEXT));

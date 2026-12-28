@@ -9,9 +9,19 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 #[derive(Serialize, Deserialize)]
+struct Reference {
+    pane: PaneId,
+    target: String,
+    generation: String,
+    original: u64,
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Workflow {
     version: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    references: Vec<Reference>,
     panes: Vec<SavedPane>,
     placements: Vec<Placement>,
 }
@@ -30,7 +40,7 @@ impl Workflow {
         mut placements: Vec<Placement>,
         apps: &FxHashMap<PaneId, PathBuf>,
     ) -> Result<Self> {
-        let mut layout = mux.save_layout().context("No panes to save")?;
+        let mut layout = mux.capture_layout(true).context("No panes to save")?;
         let ids = placements.iter().map(|p| p.id).collect::<FxHashSet<_>>();
         layout.panes.retain(|p| ids.contains(&p.id));
         ensure!(!layout.panes.is_empty(), "Drag across the center of a pane");
@@ -54,6 +64,19 @@ impl Workflow {
         }
         let workflow = Self {
             version: 1,
+            references: layout
+                .panes
+                .iter()
+                .filter_map(|p| {
+                    let r = mux.pane(p.id)?.remote()?;
+                    Some(Reference {
+                        pane: p.id,
+                        target: r.key.clone(),
+                        generation: r.generation.clone(),
+                        original: r.id,
+                    })
+                })
+                .collect(),
             panes: layout.panes,
             placements,
         };
@@ -84,6 +107,21 @@ impl Workflow {
             (1..=64).contains(&self.panes.len()) && self.placements.len() == self.panes.len(),
             "select between 1 and 64 panes"
         );
+        let mut seen = FxHashSet::default();
+        for r in &self.references {
+            ensure!(
+                r.target.parse::<ratspace_client::Target>().is_ok()
+                    && !r.generation.is_empty()
+                    && r.generation.len() <= 255
+                    && !r.generation.chars().any(char::is_control)
+                    && self
+                        .panes
+                        .iter()
+                        .any(|p| p.id == r.pane && p.component.is_none() && p.resume.is_none())
+                    && seen.insert(r.pane),
+                "invalid remote reference"
+            );
+        }
         let mut cells = 0u64;
         for placement in &self.placements {
             let (w, h) = placement.size;
@@ -107,7 +145,13 @@ impl Workflow {
                 ensure!(
                     !matches!(
                         c.name.as_str(),
-                        "clipboard" | "picker" | "sessions" | "snapshots" | "preview" | "artifacts"
+                        "clipboard"
+                            | "picker"
+                            | "sessions"
+                            | "snapshots"
+                            | "remotes"
+                            | "preview"
+                            | "artifacts"
                     ),
                     "unsupported snapshot component"
                 );
@@ -132,7 +176,32 @@ impl Workflow {
         ensure!(self.panes.len() + mux.panes.len() <= 512, "too many panes");
         let number = mux.next_tab_number();
         let mut ids = FxHashMap::default();
+        // A workflow never starts a network connection or duplicates a remote
+        // process. A matching live projection can belong to several tabs.
+        let mut referenced = FxHashSet::default();
+        for r in &self.references {
+            let (id, _) = mux
+                .panes()
+                .find(|(_, p)| {
+                    p.remote().is_some_and(|remote| {
+                        remote.key == r.target
+                            && remote.generation == r.generation
+                            && remote.id == r.original
+                    })
+                })
+                .with_context(|| {
+                    format!(
+                        "Import {} with the original session before restoring",
+                        r.target
+                    )
+                })?;
+            ensure!(referenced.insert(id), "duplicate remote reference");
+            ids.insert(r.pane, id);
+        }
         for p in &self.panes {
+            if ids.contains_key(&p.id) {
+                continue;
+            }
             ids.insert(p.id, mux.next_id);
             // Never reuse an ID even if a later launch fails.
             mux.next_id.0 += 1;
@@ -162,9 +231,15 @@ impl Workflow {
         for place in &mut self.placements {
             place.id = ids[&place.id];
         }
+        let mut tab = self.tab(number)?;
+        if referenced.contains(&tab.id) {
+            tab.id = mux.next_id;
+            mux.next_id.0 += 1;
+        }
+        self.panes.retain(|p| !referenced.contains(&p.id));
         let layout = Layout {
             active_tab: 0,
-            tabs: vec![self.tab(number)?],
+            tabs: vec![tab],
             panes: self.panes,
         };
         let mut restored = layout.restore(host, grid, content)?;

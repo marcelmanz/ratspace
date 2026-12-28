@@ -69,6 +69,10 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
+    pub(crate) fn pixels(&self) -> Option<(&[u8], usize)> {
+        (!self.first).then_some((&self.mapping, self.size.0 as usize * 4))
+    }
+
     pub(crate) fn snapshot_region(
         &self,
         rect: Rectangle<i32, smithay::utils::Physical>,

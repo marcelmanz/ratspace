@@ -248,6 +248,7 @@ fn place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn follows_the_source_without_covering_it_or_other_messages() {
         let screen = Bounds::new((12, 36).into(), (760, 420).into());

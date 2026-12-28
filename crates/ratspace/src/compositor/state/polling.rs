@@ -33,11 +33,12 @@ impl State {
                 self.request_redraw();
             }
         }
-        if self.space.visible {
+        if self.fullscreen.is_none() && self.space.visible {
             self.update_space_zoom()?;
             self.animate_space()?;
         }
-        if (self.space.visible || self.empty_tab_sky())
+        if self.fullscreen.is_none()
+            && (self.space.visible || self.empty_tab_sky())
             && self.space.transition.is_none()
             && self.animations.enabled
             && let Some(interval) = self.star_interval
@@ -99,7 +100,8 @@ impl State {
         pane_ids.rotate_left(start);
         let poll_start = Instant::now();
         let mut visited = 0;
-        let check_titles = !headless && now >= self.next_title_check;
+        let streaming = self.has_stream_viewers();
+        let check_titles = (!headless || streaming) && now >= self.next_title_check;
         if check_titles {
             self.next_title_check = now + Duration::from_millis(400);
         }
@@ -108,7 +110,9 @@ impl State {
             visited += 1;
             let mut received = false;
             let visible = !headless
-                && if self.space.visible {
+                && if let Some(full) = &self.fullscreen {
+                    full.app.is_none() && full.pane == pane_id
+                } else if self.space.visible {
                     self.space_terminal_visible(pane_id)
                 } else {
                     self.multiplexer
@@ -116,6 +120,9 @@ impl State {
                         .is_some_and(|mux| mux.pane_is_visible(pane_id))
                         && !self.app_covers_terminal(pane_id)
                 };
+            let has_focus =
+                (visible && focused == Some(pane_id) && self.host_clipboard_focus() != Some(false))
+                    || self.peer_focus(pane_id);
             let watch_tab = !visible && tabs_visible;
             let pane_visible = visible || (headless && component);
             loop {
@@ -130,7 +137,10 @@ impl State {
                     if !pane.is_open() {
                         break;
                     }
-                    if check_titles && !received && pane_visible {
+                    if !received {
+                        pane.report_focus(has_focus);
+                    }
+                    if check_titles && !received && (pane_visible || streaming) {
                         changed |= pane.refresh_title();
                     }
                     let focused = focused == Some(pane_id);
@@ -172,15 +182,21 @@ impl State {
                             .context("pane disappeared")?;
                         let marker = |pane: &Pane| pane.statuses().indicator().map(|r| r.state);
                         let before = if watch_tab { marker(pane) } else { None };
-                        pane.process_output(&bytes)?;
-                        let copied = pane.take_copied();
+                        let alerts = pane.process_output(&bytes, has_focus)?;
+                        pane.report_focus(has_focus);
+                        // Discard background requests now so they cannot overwrite a
+                        // later selection when focus returns to this terminal.
+                        let copied = pane.take_copied().filter(|_| focused == Some(pane_id));
                         changed |= visible || (watch_tab && before != marker(pane));
                         if pane.statuses().changed() {
                             self.publish_status(pane_id);
                             changed |= self.space.visible;
                         }
+                        if !alerts.is_empty() {
+                            self.terminal_alerts(pane_id, alerts);
+                        }
                         match copied {
-                            Some(Copied::Text(text)) => self.offer_text(text.into()),
+                            Some(Copied::Text(text)) => self.copy_text(text),
                             Some(Copied::TooLarge) => {
                                 let summary = "Copy too large";
                                 let pane = Some(pane_id.external());

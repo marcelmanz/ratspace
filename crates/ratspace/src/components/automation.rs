@@ -13,7 +13,7 @@ pub(super) fn directory() -> Option<PathBuf> {
     let inputs = workspace::inputs().ok()?;
     inputs
         .iter()
-        .find(|i| i.component.as_deref() == Some("watcher"))
+        .find(|i| i.remote.is_none() && i.component.as_deref() == Some("watcher"))
         .and_then(|i| i.state.get("root")?.as_str())
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())

@@ -1,4 +1,4 @@
-use super::Terminal;
+use super::{Terminal, links::WebId};
 use fux_vt::{Attributes, Color as VtColor, Mode, UnderlineStyle};
 use ratatui::{
     buffer::Buffer as RatatuiBuffer,
@@ -27,6 +27,7 @@ pub(crate) fn render_clipped(
     if left >= right || top >= bottom {
         return;
     }
+    let urls = terminal.urls();
     let reverse = screen.mode(Mode::ReverseVideo);
     let start = screen
         .history_len()
@@ -34,6 +35,8 @@ pub(crate) fn render_clipped(
     let first_row = (top - y) as usize;
     let first_col = (left - x) as usize;
     for (dest_y, row) in (top..bottom).zip(screen.rows().skip(start + first_row)) {
+        let y_abs = start + (dest_y - y) as usize;
+        let mut next = urls.partition_point(|url| url.end < (y_abs, first_col as u16));
         for (dest_x, cell) in (left..right).zip(row.cells().skip(first_col)) {
             if cell.is_wide_continuation() || (cell.is_wide() && dest_x + 1 >= right) {
                 continue;
@@ -60,13 +63,30 @@ pub(crate) fn render_clipped(
                     style = Style::default().fg(Color::Black).bg(Color::LightBlue);
                 }
             }
-            if row.has_links()
-                && !attributes.hidden()
-                && row
-                    .link((dest_x - x) as usize)
-                    .is_some_and(super::links::is_web_link)
-            {
+            let col = (dest_x - x) as u16;
+            let pos = (y_abs, col);
+            while urls.get(next).is_some_and(|url| url.end < pos) {
+                next += 1;
+            }
+            let link = if let Some(url) = urls.get(next).filter(|url| url.start <= pos) {
+                Some(WebId::Plain(url.start.0, url.start.1))
+            } else if row.has_links() && !attributes.hidden() {
+                row.link(col.into())
+                    .filter(|l| super::links::is_web_link(l))
+                    .map(|l| WebId::Explicit(l.key()))
+            } else {
+                None
+            };
+            if let Some(link) = link {
                 style = style.add_modifier(Modifier::UNDERLINED);
+                if terminal.hovered_link == Some(link) && !selected && !terminal.vi_active() {
+                    let color = if style.fg == Some(Color::Indexed(14)) {
+                        Color::LightYellow
+                    } else {
+                        Color::LightCyan
+                    };
+                    style = style.fg(color).remove_modifier(Modifier::DIM);
+                }
             }
             let pos = (dest_x as u16, dest_y as u16);
             // Printable ASCII already occupies one cell. Keep Ratatui's grapheme

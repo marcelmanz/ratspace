@@ -49,8 +49,20 @@ pub(crate) fn component_id() -> io::Result<String> {
     std::env::var("RATSPACE_PANE").map_err(|_| io::Error::other("missing RATSPACE_PANE"))
 }
 
+/// Identity on the machine that owns an imported input. File paths in
+/// this input's state refer to that machine, even if a local path matches.
+#[derive(Deserialize, Debug)]
+pub struct RemoteInput {
+    pub target: String,
+    pub pane: String,
+    pub connected: bool,
+    pub graphical: bool,
+}
+
 #[derive(Deserialize, Debug)]
 pub struct Input {
+    #[serde(default)]
+    pub remote: Option<RemoteInput>,
     #[serde(default)]
     pub title: String,
     pub id: String,
@@ -66,6 +78,19 @@ pub struct Input {
     /// Latest values by state port name. Signals and samples are never retained.
     #[serde(default)]
     pub state: std::collections::BTreeMap<String, Value>,
+}
+
+impl Input {
+    /// Whether this input currently exposes a terminal that can receive text.
+    pub fn is_terminal(&self) -> bool {
+        self.component.is_none()
+            && !self.dialog
+            && self.app.is_none()
+            && self
+                .remote
+                .as_ref()
+                .is_none_or(|r| r.connected && !r.graphical)
+    }
 }
 
 /// Current input panes in connection order, including their latest published values.
@@ -111,7 +136,13 @@ pub fn request(
     method: &str,
     params: &Value,
 ) -> io::Result<(Value, BufReader<UnixStream>)> {
-    stream.set_read_timeout(Some(REQUEST_TIMEOUT))?;
+    stream.set_read_timeout(Some(
+        if matches!(method, "workspace.import" | "workspace.browse") {
+            Duration::from_secs(30)
+        } else {
+            REQUEST_TIMEOUT
+        },
+    ))?;
     stream.set_write_timeout(Some(REQUEST_TIMEOUT))?;
     let mut request =
         serde_json::to_vec(&json!({"jsonrpc":"2.0", "id":1, "method":method, "params":params}))?;

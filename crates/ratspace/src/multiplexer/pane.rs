@@ -1,3 +1,5 @@
+mod remote;
+pub(crate) use remote::RemotePane;
 mod editor;
 mod title;
 
@@ -63,6 +65,7 @@ enum Content {
         reaped: bool,
     },
     Component(Box<Component>),
+    Remote(Box<RemotePane>),
     Window {
         dialog: bool,
         statuses: Box<Statuses>,
@@ -74,7 +77,7 @@ impl Pane {
         match &self.content {
             Content::Shell { pty, .. } => pty.process_id(),
             Content::Component(c) => Some(c.pid()),
-            Content::Window { .. } => None,
+            Content::Window { .. } | Content::Remote(_) => None,
         }
     }
 
@@ -223,6 +226,7 @@ impl Pane {
     pub(crate) fn scope(&self) -> Option<ratspace_component::workspace::Scope> {
         match &self.content {
             Content::Component(c) => Some(c.scope),
+            Content::Remote(_) => Some(ratspace_component::workspace::Scope::Workspace),
             _ => None,
         }
     }
@@ -242,12 +246,20 @@ impl Pane {
     }
 
     pub(crate) fn deliver(&self, update: ratspace_component::ports::Update) -> bool {
-        matches!(&self.content, Content::Component(c) if c.deliver(update))
+        match &self.content {
+            Content::Component(c) => c.deliver(update),
+            Content::Remote(r) => r
+                .sender
+                .as_ref()
+                .is_some_and(|s| s.send(ratspace_protocol::Kind::Port, r.id, &update).is_ok()),
+            _ => false,
+        }
     }
 
     pub(crate) fn component_name(&self) -> Option<&str> {
         match &self.content {
             Content::Component(c) => Some(&c.name),
+            Content::Remote(c) => Some(c.component.as_deref().unwrap_or("remote")),
             _ => None,
         }
     }
@@ -268,13 +280,22 @@ impl Pane {
 
     pub(crate) fn component_image(&self) -> Option<&ratspace_component::protocol::Image> {
         match &self.content {
+            Content::Remote(r) if !r.dimmed() => r.image.as_ref(),
             Content::Component(c) if self.component_frame().is_some() => c.image.as_ref(),
             _ => None,
         }
     }
 
+    pub(crate) fn component_revision(&self) -> u64 {
+        match &self.content {
+            Content::Component(c) => c.revision,
+            _ => 0,
+        }
+    }
+
     pub(crate) fn component_frame(&self) -> Option<&Buffer> {
         match &self.content {
+            Content::Remote(r) => r.grid(),
             Content::Component(c) => c
                 .frame
                 .as_ref()
@@ -286,6 +307,8 @@ impl Pane {
     pub(crate) fn component_event(&self, event: Event) -> bool {
         if let Content::Component(c) = &self.content {
             c.send(event)
+        } else if let Content::Remote(r) = &self.content {
+            r.send(event)
         } else {
             false
         }
@@ -315,6 +338,7 @@ impl Pane {
         match &self.content {
             Content::Shell { terminal, .. } => &terminal.statuses,
             Content::Component(c) => &c.statuses,
+            Content::Remote(r) => &r.statuses,
             Content::Window { statuses, .. } => statuses,
         }
     }
@@ -323,18 +347,28 @@ impl Pane {
         match &mut self.content {
             Content::Shell { terminal, .. } => &mut terminal.statuses,
             Content::Component(c) => &mut c.statuses,
+            Content::Remote(r) => &mut r.statuses,
             Content::Window { statuses, .. } => statuses,
         }
     }
 
-    pub(crate) fn process_output(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn report_focus(&mut self, focused: bool) {
+        if let Content::Shell { terminal, pty, .. } = &mut self.content
+            && let Some(bytes) = terminal.focus_change(focused && self.editor.is_none())
+        {
+            let _ = pty.write(bytes);
+        }
+    }
+
+    pub(crate) fn process_output(&mut self, bytes: &[u8], focused: bool) -> Result<Vec<String>> {
         if let Content::Shell { terminal, pty, .. } = &mut self.content {
             let replies = terminal.process_output(bytes)?;
             if !replies.is_empty() {
                 pty.write(&replies)?;
             }
+            return Ok(terminal.take_alerts(focused));
         }
-        Ok(())
+        Ok(Vec::new())
     }
 
     pub(crate) fn take_copied(&mut self) -> Option<Copied> {
@@ -351,7 +385,7 @@ impl Pane {
         let output = match &mut self.content {
             Content::Shell { pty, .. } => pty.poll_output(),
             Content::Component(c) => c.poll(visible, focused),
-            Content::Window { .. } => OutputPoll::Empty,
+            Content::Window { .. } | Content::Remote(_) => OutputPoll::Empty,
         };
         if matches!(output, OutputPoll::Closed) {
             // Leave the scrollback open even if the original command finishes.
@@ -405,6 +439,7 @@ impl Pane {
     pub(crate) fn size(&self) -> (u16, u16) {
         match &self.content {
             Content::Component(c) => c.size,
+            Content::Remote(r) => r.size,
             Content::Window { .. } => (0, 0),
             Content::Shell { terminal, .. } => {
                 let window = terminal.screen().window();
@@ -440,6 +475,7 @@ impl Pane {
                 }
             }
             Content::Component(c) => c.resize(cols, rows),
+            Content::Remote(r) => r.resize(cols, rows),
             Content::Window { .. } => {}
         }
         Ok(())
@@ -461,7 +497,7 @@ impl Pane {
         match self.content {
             Content::Shell { pty, .. } => Some(pty.close()),
             Content::Component(c) => Some(thread::spawn(move || drop(c))),
-            Content::Window { .. } => None,
+            Content::Window { .. } | Content::Remote(_) => None,
         }
     }
 }

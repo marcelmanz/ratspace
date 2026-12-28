@@ -1,6 +1,7 @@
 //! Local socket transport. Workspace calls run on the compositor loop.
 mod clipboard;
 mod paste;
+pub(crate) mod stream;
 pub(crate) use paste::Paste;
 mod screenshot;
 pub(crate) use screenshot::{Frame, save_capture};
@@ -31,6 +32,14 @@ use std::{
 const MAX_CONNECTIONS: usize = 16;
 
 pub(crate) enum Dispatch {
+    PickSource(i32, UnixStream),
+    Profiles(crate::session::profiles::Profiles),
+    Remote(
+        String,
+        mpsc::SyncSender<Option<Arc<ratspace_client::model::Workspace>>>,
+    ),
+    Import(Box<crate::session::remote::Event>),
+    Stream(stream::Command),
     Call(Message),
     Stop,
 }
@@ -43,6 +52,10 @@ pub(crate) struct Message {
 }
 
 pub(crate) enum Transport {
+    Import(
+        Option<Box<crate::session::remote::Opened>>,
+        channel::Sender<Dispatch>,
+    ),
     Request,
     Paste(Paste),
     Copy(Arc<str>),
@@ -187,6 +200,21 @@ fn serve(
     let mut stop = false;
     let mut delete = false;
     let response = match read_request(&stream) {
+        Ok(request) if request.method == "session.stream" => return stream::serve(stream, sender),
+        Ok(request) if request.method == "portal.pick" => {
+            // The chooser is exec'd by the portal. Derive its parent from
+            // socket credentials, never from a caller-supplied process ID.
+            let peer = rustix::net::sockopt::socket_peercred(&stream)?.pid;
+            let status = fs::read_to_string(format!("/proc/{peer}/status"))?;
+            let pid = status
+                .lines()
+                .find_map(|line| line.strip_prefix("PPid:")?.trim().parse::<i32>().ok())
+                .filter(|n| *n > 1)
+                .context("invalid portal peer")?;
+            stream.set_nonblocking(true)?;
+            let _ = sender.send(Dispatch::PickSource(pid, stream));
+            return Ok(());
+        }
         Ok(request)
             if matches!(
                 request.method.as_str(),
@@ -245,12 +273,57 @@ fn dispatch(
     history: &SharedHistory,
     events: &mut Option<subscription::Events>,
 ) -> Result<Response> {
-    let deadline = Instant::now() + REQUEST_TIMEOUT;
+    let deadline = Instant::now()
+        + if matches!(
+            request.method.as_str(),
+            "workspace.import" | "workspace.browse"
+        ) {
+            std::time::Duration::from_secs(29)
+        } else {
+            REQUEST_TIMEOUT
+        };
     let mut checkpoint = None;
     let mut capture = None;
     let mut history_entries = None;
     let delete = request.method == "session.delete";
     let transport = match request.method.as_str() {
+        "workspace.import" | "workspace.browse" => {
+            use crate::session::remote::{Opened, selection};
+            let key = request.params["target"].as_str().unwrap_or_default();
+            let (reply, rx) = mpsc::sync_channel(1);
+            sender
+                .send(Dispatch::Remote(key.to_owned(), reply))
+                .map_err(|_| anyhow::anyhow!("compositor unavailable"))?;
+            let cached = wait_for_reply(rx, Some(deadline)).context("remote lookup timed out")?;
+            // A tree refresh must never redial a workspace just disconnected elsewhere.
+            if cached.is_none()
+                && request.method == "workspace.browse"
+                && request.params["cached"] == true
+            {
+                return Ok(Response::error(
+                    request.id,
+                    -32000,
+                    "Workspace disconnected",
+                ));
+            }
+            // Only dial on this worker, and only for the first import.
+            let opened = if cached.is_none() {
+                match Opened::new(key) {
+                    Ok(open) => Some(Box::new(open)),
+                    Err(e) => return Ok(Response::error(request.id, -32000, format!("{e:#}"))),
+                }
+            } else {
+                None
+            };
+            if request.method == "workspace.browse" {
+                let meta = cached
+                    .as_deref()
+                    .or_else(|| opened.as_ref().map(|o| &o.meta))
+                    .context("remote unavailable")?;
+                return Ok(Response::success(request.id, selection::catalog(meta)));
+            }
+            Transport::Import(opened, sender.clone())
+        }
         "app.stage" => match Paste::prepare(&request.params) {
             Ok(paste) => Transport::Paste(paste),
             Err(error) => return Ok(Response::error(request.id, -32602, error.to_string())),

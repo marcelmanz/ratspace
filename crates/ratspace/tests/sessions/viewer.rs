@@ -1,4 +1,6 @@
 //! Exercise the real session host without requiring a graphics stack in CI.
+#[path = "viewer/cast.rs"]
+mod cast;
 #[path = "viewer/notifications.rs"]
 mod notifications;
 use super::{Home, client, until};
@@ -125,7 +127,7 @@ fn attaching_does_not_change_the_saved_clipboard_limit() {
     home.run(&["open", "work"]);
     home.config("clipboard.history_entries = 0");
     let output = home
-        .ratspace()
+        .binary()
         .args(["attach", "work"])
         .env("WAYLAND_DISPLAY", "missing")
         .output()
@@ -566,6 +568,42 @@ fn session_pacing_respects_both_display_and_config() {
 }
 
 #[test]
+fn layout_reload_keeps_caps_and_num_lock() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let viewer = Viewer::attach(&info);
+    let types = |code, text: &str| {
+        viewer.key(code, true);
+        viewer.key(code, false);
+        until(|| {
+            home.run(&["-s", "work", "capture", "-b", "pane-1"])["text"]
+                .as_str()
+                .unwrap()
+                .trim_end()
+                .ends_with(text)
+        });
+    };
+    for lock in [66, 77] {
+        viewer.key(lock, true);
+        viewer.key(lock, false);
+    }
+    types(38, "A");
+    types(79, "A7"); // Keypad 7
+    home.config("[keyboard]\nlayout = 'fr'\n");
+    home.run(&["-s", "work", "reload"]);
+    types(38, "A7Q");
+    types(79, "A7Q7");
+
+    // Releasing Caps Lock must also survive a layout change independently of Num Lock.
+    viewer.key(66, true);
+    viewer.key(66, false);
+    home.config("[keyboard]\nlayout = 'us'\n");
+    home.run(&["-s", "work", "reload"]);
+    types(38, "A7Q7a");
+    types(79, "A7Q7a7");
+}
+
+#[test]
 fn single_viewer_backpressure_resize_and_detach() {
     let home = Home::new();
     let info = home.run(&["open", "work"]);
@@ -822,6 +860,37 @@ fn empty_session_can_detach_and_restart_from_the_splash() {
 }
 
 #[test]
+fn empty_desktop_shortcuts_spawn_on_the_attached_machine_only() {
+    for desktop in [true, false] {
+        let home = Home::new();
+        let info = home.run(&["open", "viewer"]);
+        home.run(&["open", "server"]);
+        let snapshot = |name| home.run(&["-s", name, "workspace", "snapshot"]);
+        home.run(&["-s", "server", "close", "pane-1"]);
+        until(|| snapshot("server")["mode"] == "splash");
+        ratspace_component::workspace::request(
+            UnixStream::connect(info["socket"].as_str().unwrap()).unwrap(),
+            "workspace.import",
+            &json!({"target":"local:server", "desktop":desktop}),
+        )
+        .unwrap();
+        home.run(&["-s", "viewer", "close", "pane-1"]);
+        until(|| snapshot("viewer")["mode"] == "splash");
+        let viewer = Viewer::attach(&info);
+        viewer.send(json!("Ready"));
+        viewer.shortcut(if desktop { 36 } else { 57 }, false);
+        until(|| snapshot("viewer")["mode"] == "multiplexer");
+        let panes = snapshot("viewer")["panes"].clone();
+        assert_eq!(panes.as_array().unwrap().len(), 1);
+        assert_eq!(panes[0]["remote"].is_object(), desktop);
+        assert_eq!(
+            snapshot("server")["panes"].as_array().unwrap().len(),
+            usize::from(desktop)
+        );
+    }
+}
+
+#[test]
 fn open_picker_in_a_pane_switches_the_existing_viewer() {
     let home = Home::new();
     let work = home.run(&["open", "work"]);
@@ -855,6 +924,63 @@ fn open_picker_in_a_pane_switches_the_existing_viewer() {
         work["pid"]
     );
     assert_eq!(home.run(&["-s", "orbit", "app", "list"]), json!([]));
+}
+
+#[test]
+#[ignore = "requires a Wayland client with EGL and software rendering"]
+fn remote_detach_returns_the_live_viewer_to_the_same_session_after_rename() {
+    let home = Home::new();
+    // Use another isolated Ratspace host as the display for a real winit viewer.
+    let outer = home.run(&["open", "outer"]);
+    let work = home.run(&["open", "work"]);
+    let remote = home.run(&["open", "remote"]);
+    let mut viewer = home
+        .binary()
+        .env(
+            "WAYLAND_DISPLAY",
+            outer["wayland_display"].as_str().unwrap(),
+        )
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env_remove("SSH_TTY")
+        .args(["attach", "work"])
+        .spawn()
+        .unwrap();
+    let inspect = |name| home.run(&["session", "inspect", name]);
+    until(|| inspect("work")["attached"] == true);
+    home.run(&[
+        "-s",
+        "work",
+        "send",
+        "-b",
+        "pane-1",
+        "--submit",
+        r#""$RATSPACE_BIN" attach local:remote"#,
+    ]);
+    until(|| inspect("work")["attached"] == false);
+    home.run(&["session", "rename", "work", "renamed"]);
+    let sessions = home.run(&["session", "list"]);
+    let projection = sessions
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["name"] != "outer" && s["name"] != "renamed" && s["name"] != "remote")
+        .unwrap();
+    let name = projection["name"].as_str().unwrap();
+    until(|| inspect(name)["attached"] == true);
+    let socket = UnixStream::connect(projection["socket"].as_str().unwrap()).unwrap();
+    let inbox = ratspace_component::workspace::request(socket, "notification.list", &json!({}))
+        .unwrap()
+        .0;
+    assert!(
+        inbox[0]["body"].as_str().unwrap().contains("Super+D"),
+        "{inbox}"
+    );
+    home.run(&["detach", name]);
+    until(|| inspect("renamed")["attached"] == true);
+    assert_eq!(inspect("renamed")["pid"], work["pid"]);
+    assert_eq!(inspect("remote")["pid"], remote["pid"]);
+    home.run(&["detach", "renamed"]);
+    until(|| viewer.try_wait().unwrap().is_some_and(|s| s.success()));
 }
 
 #[test]
@@ -1014,6 +1140,55 @@ fn sessions_component_switches_and_closes_its_own_pane() {
 }
 
 #[test]
+fn exec_popup_toggles_a_floating_program_without_splitting_the_tab() {
+    let home = Home::new();
+    home.config(r#"
+        compositor.animations.enabled = false
+        [bindings.multiplexer]
+        keys = [{ key = "g", with = "alt", action = "ExecPopup", command = ["sh"], width = 60, height = 80 }]
+    "#);
+    let viewer = Viewer::attach(&home.run(&["open", "work"]));
+    let toggle = || {
+        viewer.key(64, true); // Alt
+        viewer.shortcut(42, false); // Super+G
+        viewer.key(64, false);
+    };
+    let panes = || home.run(&["pane", "list"]);
+    let original = panes()[0]["geometry"].clone();
+    toggle();
+    until(|| panes()[1]["floating"] == true);
+    let open = panes();
+    assert_eq!(open[0]["geometry"], original);
+    assert_eq!(open[1]["focused"], true);
+    assert_eq!(open[1]["command"], "sh");
+    toggle();
+    until(|| panes().as_array().unwrap().len() == 1);
+    assert_eq!(panes()[0]["focused"], true);
+}
+
+#[test]
+fn exec_shortcut_runs_in_the_shell_directory_without_creating_a_pane() {
+    let home = Home::new();
+    home.config(r#"
+        [bindings.multiplexer]
+        keys = [{ key = "v", action = "Exec", command = ["sh", "-c", 'echo "$RATSPACE_PANE $1" > result', "test", "literal $HOME"] }]
+    "#);
+    let project = home.0.path().join("project");
+    std::fs::create_dir(&project).unwrap();
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    let pid = home.run(&["pane", "inspect", "pane-1"])["pid"]
+        .as_u64()
+        .unwrap();
+    home.run(&["send", "-b", "pane-1", "--submit", "cd project"]);
+    until(|| std::fs::read_link(format!("/proc/{pid}/cwd")).unwrap() == project);
+    peer.shortcut(55, false);
+    until(|| {
+        std::fs::read_to_string(project.join("result")).is_ok_and(|s| s == "pane-1 literal $HOME\n")
+    });
+    assert_eq!(home.run(&["pane", "list"]).as_array().unwrap().len(), 1);
+}
+
+#[test]
 fn pane_and_tab_shortcuts_inherit_the_live_directory_unless_shift_is_held() {
     const N: u32 = 57;
     const T: u32 = 28;
@@ -1069,6 +1244,24 @@ fn pane_and_tab_shortcuts_inherit_the_live_directory_unless_shift_is_held() {
     home.run(&["pane", "focus", "pane-1"]);
     std::fs::remove_dir(project).unwrap();
     open(N, false, home.0.path());
+}
+
+#[test]
+fn arrows_focus_tiles_but_keep_camera_controls_in_space() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false");
+    let viewer = Viewer::attach(&home.run(&["open", "work"]));
+    let active = || home.run(&["pane", "inspect"])["id"].clone();
+    viewer.shortcut(57, false); // N
+    until(|| active() == "pane-2");
+    viewer.shortcut(113, false); // Left
+    until(|| active() == "pane-1");
+    viewer.shortcut(114, false); // Right
+    until(|| active() == "pane-2");
+    home.run(&["mode", "space"]);
+    viewer.shortcut(113, false);
+    viewer.shortcut(43, false); // H still cycles in Space.
+    until(|| active() == "pane-1");
 }
 
 #[test]
@@ -1128,6 +1321,39 @@ fn pane_shortcuts_cross_tabs_only_in_space_and_follow_the_visible_app() {
             assert_eq!(snapshot()["panes"][3]["focused"], true);
             home.run(&["close", "pane-1"]);
         },
+    );
+}
+
+#[test]
+fn explicit_split_keys_choose_the_active_panes_axis() {
+    let home = Home::new();
+    home.config(
+        r#"
+        compositor.animations.enabled = false
+        [bindings.multiplexer]
+        leader = "super"
+        keys = [
+            { key = "v", action = "SplitRight" },
+            { key = "s", action = "SplitDown" },
+        ]
+        "#,
+    );
+    let viewer = Viewer::attach(&home.run(&["open", "work"]));
+    let panes = || home.run(&["pane", "list"]);
+    viewer.shortcut(39, false); // S
+    until(|| panes()[1]["active"] == true);
+    viewer.shortcut(55, false); // V
+    until(|| panes()[2]["active"] == true);
+    let panes = panes();
+    let top = &panes[0]["geometry"];
+    let left = &panes[1]["geometry"];
+    let right = &panes[2]["geometry"];
+    assert_eq!(top["height"], left["y"]);
+    assert_eq!(left["y"], right["y"]);
+    assert_eq!(left["width"], right["x"]);
+    assert_eq!(
+        top["width"].as_u64().unwrap(),
+        left["width"].as_u64().unwrap() + right["width"].as_u64().unwrap()
     );
 }
 
@@ -1353,6 +1579,36 @@ fn closing_float_releases_its_shell_before_the_last_frame_fades() {
         }
         until(|| center() < 60);
     }
+}
+
+#[test]
+fn a_floating_terminal_owns_clicks_over_a_wayland_window() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false");
+    let info = home.run(&["open", "work", "--size", "1280x720"]);
+    client::exercise_with_buffer(
+        UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+        (800, 480),
+        |_| {
+            let peer = Viewer::attach(&info);
+            let panes = || home.run(&["pane", "list"]);
+            peer.shortcut(57, false); // N
+            until(|| panes()[1]["focused"] == true);
+            peer.shortcut(41, false); // F
+            until(|| panes()[1]["floating"] == true);
+            let click = |x: f64| {
+                peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[x,0.5]}}}));
+                for pressed in [true, false] {
+                    peer.send(json!({"Pointer":{"Button":{"time":2,"data":{"code":272,"pressed":pressed}}}}));
+                }
+            };
+            click(0.04);
+            until(|| home.run(&["app", "list"])[0]["focused"] == true);
+            click(0.5);
+            until(|| panes()[1]["focused"] == true);
+            home.run(&["close", "pane-1"]);
+        },
+    );
 }
 
 #[test]
@@ -1634,9 +1890,10 @@ fn tty_viewer_gets_pointer_reload_only_after_valid_settings() {
 }
 
 #[test]
-fn ctrl_click_opens_one_osc8_url_in_the_source_desktop() {
+fn modified_click_opens_one_url_in_the_source_desktop() {
     use std::fs;
     const CTRL_L: u32 = 37;
+    const SHIFT_L: u32 = 50;
     let home = Home::new();
     let dir = home.0.path();
     let opener = dir.join("xdg-open");
@@ -1696,6 +1953,46 @@ printf '%s %s %s %s\n' "$#" "$1" "$RATSPACE_PANE" "$WAYLAND_DISPLAY" >> "$HOME/o
         assert_eq!(fs::read_to_string(dir.join("opened")).unwrap(), expected);
     }
     peer.key(CTRL_L, false);
+    home.run(&["mode", "multiplexer"]);
+    // No OSC 8 markup. Moving over text before pressing Shift must work too.
+    let plain = r#"i=0; while [ "$i" -lt 80 ]; do printf '(https://example.invalid/a).\n'; i=$((i+1)); done; printf 'PLAIN\n'"#;
+    home.run(&["send", "-b", "pane-1", "--submit", plain]);
+    until(|| {
+        home.run(&["capture", "-b", "pane-1"])["text"]
+            .as_str()
+            .unwrap()
+            .contains("\nPLAIN")
+    });
+    motion(0.2);
+    peer.key(SHIFT_L, true);
+    button(true);
+    button(false);
+    peer.key(SHIFT_L, false);
+    expected.push_str(&format!(
+        "1 https://example.invalid/a pane-1 {}\n",
+        info["wayland_display"].as_str().unwrap()
+    ));
+    until(|| fs::read_to_string(dir.join("opened")).is_ok_and(|s| s == expected));
+}
+
+#[test]
+fn shift_updates_link_cursor_without_motion() {
+    const SHIFT_L: u32 = 50;
+    let home = Home::new();
+    let peer = Viewer::attach(&home.run(&["open", "work"]));
+    let output = r#"i=0; while [ "$i" -lt 80 ]; do printf 'https://example.invalid/\n'; i=$((i+1)); done; printf 'DONE\n'"#;
+    home.run(&["send", "-b", "pane-1", "--submit", output]);
+    until(|| {
+        home.run(&["capture", "-b", "pane-1"])["text"]
+            .as_str()
+            .unwrap()
+            .contains("\nDONE")
+    });
+    peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.2,0.5]}}}));
+    peer.key(SHIFT_L, true);
+    assert_eq!(peer.receive().0, json!({"Cursor":"pointer"}));
+    peer.key(SHIFT_L, false);
+    assert_eq!(peer.receive().0, json!({"Cursor":"default"}));
 }
 
 #[test]
@@ -2124,18 +2421,61 @@ fn snapshot_selection_and_management_are_separate() {
 }
 
 #[test]
+fn only_the_focused_terminal_can_replace_the_clipboard_with_osc52() {
+    let home = Home::new();
+    let viewer = Viewer::attach(&home.run(&["open", "work"]));
+    viewer.shortcut(57, false);
+    until(|| home.run(&["pane", "list"])[1]["focused"] == true);
+    for (id, value) in [("pane-2", "Zm9jdXNlZA=="), ("pane-1", "YmFjaw==")] {
+        let copy = format!(r"printf '\033]52;c;{value}\007%s\n' 'copy''-done'");
+        home.run(&["send", "-b", id, "--submit", &copy]);
+        until(|| {
+            home.run(&["capture", "-b", id])["text"]
+                .as_str()
+                .unwrap()
+                .contains("copy-done")
+        });
+    }
+    // Ctrl+Alt+V
+    for key in [37, 64, 55] {
+        viewer.key(key, true);
+    }
+    for key in [55, 64, 37] {
+        viewer.key(key, false);
+    }
+    until(|| {
+        home.run(&["capture", "-b", "pane-2"])["text"]
+            .as_str()
+            .unwrap()
+            .trim_end()
+            .ends_with("focused")
+    });
+}
+
+#[test]
 fn vi_mode_searches_history_and_yanks_without_typing_into_the_shell() {
+    check_scrollback_copy(false);
+}
+
+#[test]
+fn ctrl_alt_c_and_v_copy_and_paste_the_selection() {
+    check_scrollback_copy(true);
+}
+
+fn check_scrollback_copy(use_shortcut: bool) {
+    const SHIFT_L: u32 = 50;
+    const ALT_L: u32 = 64;
     let home = Home::new();
     let viewer = Viewer::attach(&home.run(&["open", "work"]));
     let press = |code| {
         viewer.key(code, true);
         viewer.key(code, false);
     };
-    let shortcut = |code| {
+    let shortcut = |modifier, code| {
         viewer.key(37, true);
-        viewer.key(50, true);
+        viewer.key(modifier, true);
         press(code);
-        viewer.key(50, false);
+        viewer.key(modifier, false);
         viewer.key(37, false);
     };
     let capture = || {
@@ -2146,14 +2486,19 @@ fn vi_mode_searches_history_and_yanks_without_typing_into_the_shell() {
     };
     home.run(&["send", "-b", "pane-1", "--submit", "seq 501 650"]);
     until(|| capture().contains("650\n"));
-    shortcut(65); // Ctrl+Shift+Space
-    for code in [42, 61, 14, 19, 11, 36, 55, 46, 46, 29] {
-        // g /502 Enter v l l y
+    shortcut(SHIFT_L, 65); // Ctrl+Shift+Space
+    for code in [42, 61, 14, 19, 11, 36, 55, 46, 46] {
+        // g /502 Enter v l l
         press(code);
     }
+    if use_shortcut {
+        shortcut(ALT_L, 54); // Ctrl+Alt+C
+    } else {
+        press(29); // y
+    }
     until(|| capture().contains("502\n"));
-    shortcut(65);
-    shortcut(55); // Ctrl+Shift+V
+    shortcut(SHIFT_L, 65);
+    shortcut(ALT_L, 55); // Ctrl+Alt+V
     until(|| capture().trim_end().ends_with("502"));
     let live = capture();
     assert!(live.contains("650\n"));
@@ -2588,4 +2933,326 @@ fn capture_pastes_the_png_once_into_the_connected_app() {
         .unwrap();
     pastes[0].read_to_end(&mut received).unwrap();
     assert!(received == expected);
+}
+
+#[test]
+fn imported_terminal_tracks_the_viewer_size_and_yields_to_a_local_display() {
+    let home = Home::new();
+    let work = home.run(&["open", "work"]);
+    let pid = home.run(&["-s", "work", "pane", "list"])[0]["pid"]
+        .as_u64()
+        .unwrap();
+    // Read the kernel PTY dimensions seen by an application, not just the layout.
+    let tty = File::open(format!("/proc/{pid}/fd/0")).unwrap();
+    let size = || {
+        let win = rustix::termios::tcgetwinsize(&tty).unwrap();
+        (win.ws_col, win.ws_row)
+    };
+    let desk = home.run(&["open", "desk"]);
+    let viewer = Viewer::attach(&desk);
+    home.run(&["-s", "desk", "workspace", "import", "local:work"]);
+    let expected = || {
+        let pane = home.run(&["-s", "desk", "pane", "inspect", "pane-2"]);
+        let cells = |field: &str| pane["geometry"][field].as_u64().unwrap() as u16 - 2;
+        (cells("width"), cells("height"))
+    };
+    let small = expected();
+    until(|| size() == small);
+    viewer.send(json!({"Resize":{"width":1280,"height":720,"scale":1.0}}));
+    viewer.send(json!("Ready"));
+    until(|| expected() != small);
+    let large = expected();
+    until(|| size() == large);
+
+    let local = Viewer::attach(&work);
+    until(|| size() == small);
+    drop(local);
+    until(|| size() == large);
+}
+
+#[test]
+fn remotes_browses_expands_and_focuses_a_live_import() {
+    let home = Home::new();
+    let info = home.run(&["open", "desk"]);
+    let viewer = Viewer::attach(&info);
+    home.run(&["session", "create", "work"]);
+    home.run(&[
+        "-s", "work", "run", "--tab", "1", "--label", "logs", "--", "sh",
+    ]);
+    let desk = |args: &[&str]| home.run(&[&["-s", "desk"][..], args].concat());
+    desk(&["workspace", "import", "local:work", "--pane", "pane-1"]);
+    let picker = desk(&["component", "run", "remotes"]);
+    let id = picker["id"].as_str().unwrap();
+    let text = || {
+        desk(&["component", "inspect", id])["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let press = |code| {
+        viewer.key(code, true);
+        viewer.key(code, false);
+    };
+    assert!(
+        text().contains("This machine") && text().contains("work"),
+        "{}",
+        text()
+    );
+    press(26); // e edits the whole machine, even from a session row.
+    until(|| text().contains("Edit remote"));
+    for code in [46, 38, 56, 114] {
+        // lab, right
+        press(code);
+    }
+    until(|| text().contains("lab") && text().contains("● [●]"));
+    press(36);
+    until(|| {
+        desk(&["pane", "inspect", "pane-2"])["title"]
+            .as_str()
+            .unwrap()
+            .starts_with("lab:work · ")
+    });
+    assert_eq!(desk(&["workspace", "imports"])[0]["target"], "local:work");
+    press(36); // Enter
+    until(|| text().contains("Tab 1"));
+    let tree = text();
+    assert!(
+        tree.contains("lab") && tree.contains("work") && tree.contains("└─"),
+        "{tree}"
+    );
+    press(36);
+    until(|| text().contains("Focus pane"));
+    press(36);
+    until(|| desk(&["pane", "inspect"])["id"] == "pane-2");
+    desk(&["pane", "focus", id]);
+    press(44); // j
+    until(|| text().contains("Import pane"));
+    press(36);
+    until(|| text().contains("✓ logs"));
+    let imports = || desk(&["workspace", "imports"]);
+    assert_eq!(imports()[0]["panes"].as_object().unwrap().len(), 2);
+    let local = imports()[0]["panes"]["pane-2"].as_str().unwrap().to_owned();
+    assert_eq!(
+        desk(&["pane", "inspect", &local])["title"],
+        "lab:work · logs"
+    );
+    desk(&["pane", "focus", id]);
+    press(9); // Escape
+    until(|| text().contains("i Import"));
+    press(31); // i
+    until(|| imports()[0]["tabs"].as_array().unwrap().len() == 1);
+    let tabs = desk(&["tab", "list"]);
+    assert_eq!(tabs.as_array().unwrap().len(), 2);
+    assert_eq!(tabs[1]["panes"].as_array().unwrap().len(), 2);
+    // An open branch follows changes on the owner without another browse action.
+    desk(&["pane", "focus", id]);
+    viewer.send(json!({"Resize":{"width":1800,"height":1200,"scale":1.0}}));
+    home.run(&[
+        "-s",
+        "work",
+        "run",
+        "--tab",
+        "2",
+        "--label",
+        "new-build",
+        "--",
+        "sh",
+    ]);
+    until(|| text().contains("new-build"));
+    press(44);
+    press(44);
+    until(|| text().contains("Import pane"));
+    assert_eq!(
+        desk(&["workspace", "imports"])[0]["panes"]
+            .as_object()
+            .unwrap()
+            .len(),
+        2
+    );
+    // Another viewer gets the saved profile without starting Remotes.
+    home.run(&["session", "create", "second"]);
+    home.run(&[
+        "-s",
+        "second",
+        "workspace",
+        "import",
+        "local:work",
+        "--pane",
+        "pane-2",
+    ]);
+    let second = || home.run(&["-s", "second", "pane", "inspect", "pane-2"])["title"].clone();
+    assert_eq!(second(), "lab:work · logs");
+    desk(&["pane", "focus", id]);
+    press(26);
+    press(119); // Delete resets the profile
+    press(36);
+    until(|| second() == "local:work · logs");
+}
+
+#[test]
+fn remotes_imports_sibling_sessions_independently_on_this_machine() {
+    let home = Home::new();
+    let info = home.run(&["open", "desk"]);
+    let viewer = Viewer::attach(&info);
+    for name in ["build", "logs"] {
+        home.run(&["session", "create", name]);
+    }
+    assert_eq!(
+        home.run(&["remotes", "local"]),
+        json!(["build", "desk", "logs"])
+    );
+    let desk = |args: &[&str]| home.run(&[&["-s", "desk"][..], args].concat());
+    let picker = desk(&["component", "run", "remotes"]);
+    let id = picker["id"].as_str().unwrap();
+    let text = || {
+        desk(&["component", "inspect", id])["text"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let press = |code| {
+        viewer.key(code, true);
+        viewer.key(code, false);
+    };
+    until(|| text().contains("This machine"));
+    press(36); // Enter
+    until(|| text().contains("build") && text().contains("logs"));
+    assert!(!text().contains("desk"));
+    let imports = || desk(&["workspace", "imports"]);
+    press(31); // i
+    until(|| imports().as_array().unwrap().len() == 1);
+    desk(&["pane", "focus", id]);
+    until(|| text().contains("Imported"));
+    press(44); // j
+    press(31);
+    until(|| imports().as_array().unwrap().len() == 2);
+    let links = imports();
+    let pane = |target: &str| {
+        let link = links
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|l| l["target"] == target)
+            .unwrap();
+        assert_eq!(link["transport"], "local");
+        link["panes"]["pane-1"].as_str().unwrap()
+    };
+    let build = pane("local:build");
+    let logs = pane("local:logs");
+    assert_ne!(build, logs);
+    for (name, local) in [("build", build), ("logs", logs)] {
+        let title = desk(&["pane", "inspect", local])["title"].clone();
+        assert!(
+            title
+                .as_str()
+                .unwrap()
+                .starts_with(&format!("local:{name} · ")),
+            "{title}"
+        );
+    }
+    desk(&["workspace", "disconnect", "local:build"]);
+    assert_eq!(imports()[0]["panes"]["pane-1"], logs);
+    home.run(&[
+        "-s",
+        "logs",
+        "status",
+        "--pane",
+        "pane-1",
+        "working",
+        "Reading logs",
+    ]);
+    until(|| desk(&["pane", "inspect", logs])["statuses"][0]["message"] == "Reading logs");
+    assert_eq!(
+        home.run(&["-s", "build", "pane", "inspect"])["id"],
+        "pane-1"
+    );
+}
+
+#[test]
+fn app_fullscreen_requests_and_shortcuts_restore_the_split_in_both_views() {
+    for mode in ["multiplexer", "space"] {
+        let home = Home::new();
+        home.config("compositor.animations.enabled = false\nbar.command = []");
+        let info = home.run(&["open", "work", "--size", "800x480"]);
+        let peer = Viewer::attach(&info);
+        peer.shortcut(57, false); // N
+        until(|| home.run(&["pane", "list"]).as_array().unwrap().len() == 2);
+        if mode == "space" {
+            home.run(&["mode", "space"]);
+        }
+        client::exercise_fullscreen(
+            UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+            || peer.shortcut(52, false),
+            || {
+                peer.send(json!({"Resize":{"width":1024,"height":600,"scale":1.0}}));
+                // The host applies the resize once the viewer releases its first frame.
+                peer.send(json!("Ready"));
+            },
+        );
+        until(|| home.run(&["pane", "inspect", "pane-2"])["focused"] == true);
+        peer.shortcut(57, false);
+        until(|| home.run(&["pane", "list"]).as_array().unwrap().len() == 3);
+    }
+}
+
+#[test]
+fn fullscreen_component_restores_its_size_and_position() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false\nbar.command = []");
+    let info = home.run(&["open", "work", "--size", "800x480"]);
+    let peer = Viewer::attach(&info);
+    home.run(&["component", "run", "explorer", "--pane", "pane-1"]);
+    let size = || {
+        let v = home.run(&["component", "inspect", "pane-2"]);
+        (v["cols"].as_u64().unwrap(), v["rows"].as_u64().unwrap())
+    };
+    for mode in ["multiplexer", "space"] {
+        if mode == "space" {
+            home.run(&["mode", "space"]);
+        }
+        let original = size();
+        let geometry = || {
+            home.run(&["pane", "inspect", "pane-2"])
+                [if mode == "space" { "space" } else { "geometry" }]
+            .clone()
+        };
+        let before = geometry();
+        peer.shortcut(52, false); // Super+Z
+        until(|| size().0 > original.0);
+        peer.shortcut(52, false);
+        until(|| size() == original);
+        assert_eq!(geometry(), before);
+    }
+}
+
+#[test]
+fn fullscreen_terminal_refits_the_pty_and_restores_it_on_focus_change() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false\nbar.command = []");
+    let info = home.run(&["open", "work", "--size", "800x480"]);
+    let peer = Viewer::attach(&info);
+    peer.shortcut(57, false);
+    until(|| home.run(&["pane", "list"]).as_array().unwrap().len() == 2);
+    let path = home.0.path().join("dimensions");
+    let size = || {
+        home.run(&[
+            "send",
+            "-b",
+            "pane-2",
+            "--submit",
+            &format!("stty size > {}", path.display()),
+        ]);
+        until(|| std::fs::read_to_string(&path).is_ok_and(|s| s.contains('\n')));
+        let dims = std::fs::read_to_string(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let mut it = dims.split_whitespace().map(|s| s.parse::<u16>().unwrap());
+        (it.next().unwrap(), it.next().unwrap())
+    };
+    let original = size();
+    peer.shortcut(52, false);
+    until(|| size().1 > original.1);
+    assert!(size().0 > original.0, "title row still reserved");
+    peer.shortcut(43, false); // Super+H
+    until(|| home.run(&["pane", "inspect", "pane-1"])["focused"] == true);
+    assert_eq!(size(), original);
 }

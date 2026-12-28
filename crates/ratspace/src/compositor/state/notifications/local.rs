@@ -35,6 +35,29 @@ impl State {
         self.notifications_changed();
     }
 
+    pub(in crate::compositor::state) fn terminal_alerts(
+        &mut self,
+        id: PaneId,
+        alerts: Vec<String>,
+    ) {
+        let app = self.notification_title(id);
+        for text in alerts {
+            let (summary, body) = text.split_once(';').unwrap_or((&text, ""));
+            let message = Incoming {
+                content: Notification {
+                    app: clean(&app, 80),
+                    summary: clean(summary, 160),
+                    body: clean(body, 1024),
+                    pane: Some(id.external()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            self.inbox.notify(message, Instant::now());
+        }
+        self.notifications_changed();
+    }
+
     fn notification_title(&self, id: PaneId) -> String {
         if let Some(window) = self.focused_window_for_pane(id)
             && let Some(name) = with_states(&window, |states| {

@@ -16,6 +16,12 @@ pub(super) struct Completed {
 }
 
 fn capture(pane: &Pane) -> String {
+    if let Some(remote) = pane.remote() {
+        return remote
+            .source_grid()
+            .map(super::component::rendered_text)
+            .unwrap_or_default();
+    }
     let Some(terminal) = pane.terminal() else {
         return pane
             .component_frame()
@@ -77,6 +83,7 @@ impl WorkspaceApi {
         });
     }
 }
+
 impl State {
     pub(super) fn pane_by_label(&self, label: &str) -> Option<PaneId> {
         self.multiplexer
@@ -92,6 +99,35 @@ impl State {
                     .find(|p| p.label.as_deref() == Some(label))
                     .map(|p| p.id)
             })
+    }
+
+    fn launch_pane(
+        &mut self,
+        tab: Option<usize>,
+        spec: Option<&CommandSpec>,
+    ) -> Result<Value, RpcError> {
+        let id = self
+            .multiplexer
+            .as_ref()
+            .ok_or_else(|| RpcError::not_found("workspace"))?
+            .next_pane_id();
+        self.exit_fullscreen()?;
+        let command = spec.is_some_and(|s| !s.argv.is_empty());
+        if !command && tab.is_none() && !self.idle() {
+            self.split_active_pane(crate::compositor::state::panes::Split::Shell(spec), None)?;
+        } else {
+            self.spawn_tab(tab, spec)?;
+        }
+        if self.multiplexer.as_ref().and_then(|m| m.pane(id)).is_none() {
+            return Err(RpcError::invalid("not enough space"));
+        }
+        self.dismiss_splash();
+        if self.space.visible {
+            self.relocate_space_pane(id);
+            self.update_space_placements(true)?;
+            self.api_focus_target(id, None)?;
+        }
+        Ok(json!({"id":id.external(),"label":spec.and_then(|s| s.label.as_ref())}))
     }
 
     pub(super) fn control(&mut self, req: &Request) -> Result<Value, RpcError> {
@@ -167,6 +203,20 @@ impl State {
             self.move_pane_to_tab(number)?;
             return Ok(json!({"id":id.external(),"tab":number}));
         }
+        if req.method == "pane.spawn" {
+            let spec = match req.params.get("cwd") {
+                None => self.shell_in_active_directory(),
+                Some(value) => {
+                    let cwd = value
+                        .as_str()
+                        .map(std::path::PathBuf::from)
+                        .filter(|cwd| cwd.is_absolute() && cwd.is_dir())
+                        .ok_or_else(|| RpcError::invalid("expected an absolute directory"))?;
+                    Some(CommandSpec::shell(cwd))
+                }
+            };
+            return self.launch_pane(tab, spec.as_ref());
+        }
         if req.method == "pane.run" {
             let spec: CommandSpec = serde_json::from_value(req.params.clone())
                 .map_err(|_| RpcError::invalid("expected argv, absolute cwd and optional label"))?;
@@ -187,17 +237,7 @@ impl State {
             {
                 return Err(RpcError::invalid("invalid or already running pane label"));
             }
-            let id = mux.next_pane_id();
-            self.spawn_tab(tab, Some(&spec))?;
-            if self.multiplexer.as_ref().and_then(|m| m.pane(id)).is_none() {
-                return Err(RpcError::invalid("not enough space"));
-            }
-            if self.space.visible {
-                self.relocate_space_pane(id);
-                self.update_space_placements(true)?;
-                self.api_focus_target(id, None)?;
-            }
-            return Ok(json!({"id":id.external(),"label":spec.label}));
+            return self.launch_pane(tab, Some(&spec));
         }
         let id = PaneId::from_external(req.numeric_id("pane")?)
             .ok_or_else(|| RpcError::invalid("invalid pane id"))?;
@@ -263,7 +303,27 @@ impl State {
                     .as_mut()
                     .and_then(|m| m.pane_mut(id))
                     .ok_or_else(|| RpcError::not_found("pane"))?;
-                if let Some(terminal) = pane.terminal() {
+                if let Some(r) = pane.remote() {
+                    if r.dimmed() {
+                        return Err(RpcError::invalid("remote pane unavailable"));
+                    }
+                    if let Some(text) = send.text {
+                        if r.graphical || r.component.is_some() {
+                            return Err(RpcError::invalid(
+                                "use a named key for app or component input",
+                            ));
+                        }
+                        if !r.send(Event::Paste(text.replace('\n', " "))) {
+                            return Err(RpcError::invalid("remote input unavailable"));
+                        }
+                    }
+                    if let Some(k) = key
+                        && !r.send(Event::Key(k))
+                    {
+                        return Err(RpcError::invalid("remote input unavailable"));
+                    }
+                    self.output_pulse(source, id);
+                } else if let Some(terminal) = pane.terminal() {
                     let text = send.text.unwrap_or_default();
                     let mut bytes =
                         if send.paste && terminal.screen().mode(fux_vt::Mode::BracketedPaste) {
@@ -366,6 +426,7 @@ impl Send {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn submission_is_explicit() {
         let parse = |v: Value| serde_json::from_value::<Send>(v).unwrap().key_event();

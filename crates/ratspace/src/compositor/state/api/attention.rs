@@ -47,7 +47,12 @@ impl State {
         // side of the pane (graphical app or shell) the user left in front.
         self.notice = if back {
             None
-        } else if self.api.approvals.iter().any(|entry| entry.pane == target) {
+        } else if self.api.approvals.iter().any(|entry| entry.pane == target)
+            || mux
+                .pane(target)
+                .and_then(|p| p.remote())
+                .is_some_and(|r| r.approval.is_some())
+        {
             Some((Instant::now(), "Review in Notifications"))
         } else {
             mux.pane(target)

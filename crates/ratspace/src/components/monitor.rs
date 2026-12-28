@@ -57,6 +57,7 @@ impl Snapshot {
                 &pane.title
             })
     }
+
     pub fn app(&self, pane: &Pane) -> Option<&App> {
         self.apps
             .iter()

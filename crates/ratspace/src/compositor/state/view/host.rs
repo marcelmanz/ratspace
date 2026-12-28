@@ -34,7 +34,7 @@ pub(in crate::compositor::state) struct Attachment {
     socket: Arc<UnixStream>,
     buttons: HashSet<u32>,
     cursor: Option<CursorIcon>,
-    pub(super) surface: Option<RefCell<ViewSurface>>,
+    pub(in crate::compositor::state) surface: Option<RefCell<ViewSurface>>,
     resize: Option<(i32, i32, f64)>,
     refresh_mhz: u32,
     render_node: Option<u64>,
@@ -180,13 +180,15 @@ impl State {
     pub(in crate::compositor::state) fn switch_session(
         &mut self,
         socket: UnixStream,
+        visit: bool,
     ) -> Result<()> {
         ensure!(!self.detached(), "this session has no viewer");
         let peer = self.attachment.as_mut().unwrap();
         ensure!(!peer.switching, "a session switch is already in progress");
         // The viewer owns the window or VT. Pass the live connection to it
         // and let its normal disconnect release our input and frame buffers.
-        wire::send(&peer.socket, &Reply::Switch, Some(socket.as_fd()))?;
+        let mode = if visit { Reply::Visit } else { Reply::Switch };
+        wire::send(&peer.socket, &mode, Some(socket.as_fd()))?;
         peer.switching = true;
         Ok(())
     }
@@ -298,10 +300,22 @@ impl State {
                 } else {
                     KeyState::Released
                 };
+                if self.cast_key(code, pressed) {
+                    self.sync_viewer_cursor()?;
+                    return Ok(());
+                }
                 self.process_key(code.into(), key_state, time, false);
+                if self.hovered_terminal.is_some() {
+                    self.sync_viewer_cursor()?;
+                }
                 self.display_handle.flush_clients()?;
             }
             Request::Pointer(pointer) => {
+                if self.cast_pointer(&pointer) {
+                    self.sync_viewer_cursor()?;
+                    return Ok(());
+                }
+                let attachment = self.attachment.as_mut().unwrap();
                 if let Pointer::Button(event) = &pointer {
                     if event.data.pressed {
                         ensure!(attachment.buttons.len() < 32, "too many pressed buttons");
@@ -350,6 +364,7 @@ impl State {
         }
         self.release_buttons();
         self.host_focus(false);
+        self.cast.stop();
         self.remove_viewer_clipboard();
         if let Some(writer) = &mut self.checkpoints {
             writer.due = Some(std::time::Instant::now());
@@ -359,7 +374,7 @@ impl State {
         drop(attachment);
         // Let the next attached session receive desktop messages. History
         // belongs to this host and survives the viewer going away.
-        self.inbox.signals = None;
+        self.viewer_left_inbox();
         self.inbox.hide_banners();
         self.status_provider = None;
         self.status_blocks.clear();
@@ -469,6 +484,7 @@ impl State {
                 self.set_output_size(width, height, scale)?;
                 if first {
                     self.notify_history_open_error();
+                    self.show_return_hint();
                 }
                 if first
                     && (std::mem::take(&mut self.startup_splash)
@@ -496,6 +512,9 @@ impl State {
                 peer.stats.sent += 1;
             } else {
                 peer.stats.unchanged += 1;
+            }
+            if self.cast.active() {
+                self.present_cast(pending);
             }
         }
         Ok(())

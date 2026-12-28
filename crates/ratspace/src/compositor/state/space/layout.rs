@@ -276,7 +276,7 @@ impl State {
         self.space.layout_dirty = false;
         let Some(mux) = &self.multiplexer else { return };
         let (cols, rows) = self.space.layout_size;
-        let tabs = spaced_tabs(mux.space_tabs(ratatui::layout::Rect::new(0, 0, cols, rows)));
+        let tabs = spaced_tabs(mux, ratatui::layout::Rect::new(0, 0, cols, rows));
         let group_width = tabs
             .iter()
             .flat_map(|(_, panes)| panes.iter())

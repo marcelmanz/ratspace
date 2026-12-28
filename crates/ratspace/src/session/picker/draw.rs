@@ -1,5 +1,5 @@
 use super::{Entry, Mode, Picker, Target};
-use crate::ui;
+use crate::ui::picker::Panel;
 use ratatui::{
     buffer::Buffer,
     layout::Rect,
@@ -24,72 +24,28 @@ impl Picker {
             .sessions
             .iter()
             .any(|entry| matches!(entry, Entry::Live(info) if !info.app_names.is_empty()));
-        let width = area
-            .width
-            .saturating_sub(2)
-            .clamp(1, if has_apps { 78 } else { 60 });
-        let left = (area.width - width) / 2;
-        let logo = width >= ui::logo_width() && area.height >= 17;
-        let header = if area.height < 4 {
-            0
-        } else if logo {
-            ui::LOGO.len() as u16 + 4
+        let title = if self.renaming.is_some() {
+            "Rename session"
+        } else if self.sessions.is_empty() && self.mode != Mode::Attach {
+            "New session"
         } else {
-            2
+            "Sessions"
         };
-        let footer = if area.height < 3 {
-            0
-        } else if area.height < 6 {
-            1
-        } else {
-            2
-        };
-        let height = usize::from(area.height - header - footer)
-            .min(self.count().max(1))
-            .min(12) as u16;
-        let top = (area.height - header - height - footer) / 2;
-        let table = Rect::new(left, top + header, width, height);
-        let text = Style::default().fg(self.theme.ui.text);
-        let muted = text.fg(self.theme.ui.muted);
-        let accent = text.fg(self.theme.accent);
-        // Keep the starfield clear of the wordmark, labels and prompt.
-        let panel = Rect::new(left, top, width, header + height + footer);
-        Clear.render(panel, buf);
-        buf.set_style(panel, text.bg(self.theme.ui.background()));
-        if logo {
-            ui::wordmark(buf, top, text.bold());
-        }
-        if header > 0 {
-            let y = table.y - 2;
-            let title = if self.renaming.is_some() {
-                "Rename session"
-            } else if self.sessions.is_empty() && self.mode != Mode::Attach {
-                "New session"
-            } else {
-                "Sessions"
-            };
-            let label = if !logo && usize::from(width) >= title.len() + 14 {
-                format!("ratspace / {title}")
-            } else {
-                title.to_owned()
-            };
-            let (x, _) = buf.set_stringn(left, y, &label, width as usize, accent.bold());
-            let counter = if self.count() > height as usize {
-                format!("  {}/{}", self.selected + 1, self.count())
-            } else {
-                String::new()
-            };
-            let right = table.right().saturating_sub(counter.len() as u16);
-            if right > x + 2 {
-                buf.set_string(
-                    x + 2,
-                    y,
-                    "─".repeat((right - x - 2) as usize),
-                    text.fg(self.theme.ui.active),
-                );
-                buf.set_string(right, y, counter, muted);
-            }
-        }
+        let Panel { table, footer } = self.theme.panel(
+            buf,
+            title,
+            if has_apps { 78 } else { 60 },
+            self.count(),
+            self.selected,
+            1,
+        );
+        let Rect {
+            width,
+            height,
+            x: left,
+            ..
+        } = table;
+        let muted = Style::new().fg(self.theme.ui.muted);
         self.offset = self
             .offset
             .min(self.selected)
@@ -105,7 +61,7 @@ impl Picker {
             }
         }
         crate::components::scrollbar(buf, table, self.count(), height.into(), self.offset);
-        if footer > 0 {
+        if !footer.is_empty() {
             let action = match self.sessions.get(self.selected) {
                 Some(s) if self.current.as_ref() == Some(s.name()) => "Back",
                 Some(s) if s.attached() => "Details",
@@ -116,19 +72,7 @@ impl Picker {
             };
             let mut hints = Line::default();
             let mut add = |key: &'static str, action: &'static str| {
-                let used = hints.width();
-                let gap = if used == 0 {
-                    ""
-                } else if width < 27 {
-                    " "
-                } else {
-                    "   "
-                };
-                if used + gap.len() + key.chars().count() + 1 + action.len() <= width as usize {
-                    hints.push_span(gap);
-                    hints.push_span(key.fg(self.theme.accent));
-                    hints.push_span(format!(" {action}").fg(self.theme.ui.muted));
-                }
+                self.theme.hint(&mut hints, width, key, action);
             };
             if self.count() > 0 {
                 add(if width < 27 { "↵" } else { "Enter" }, action);
@@ -169,7 +113,7 @@ impl Picker {
             } else {
                 line
             };
-            line.render(Rect::new(left, panel.bottom() - 1, width, 1), buf);
+            line.render(footer, buf);
         }
     }
 

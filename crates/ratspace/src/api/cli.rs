@@ -1,8 +1,12 @@
 //! Human and script friendly client for the local workspace API.
 mod component;
+mod help;
+mod lists;
 mod picker;
+mod remotes;
 mod session;
 mod snapshots;
+mod table;
 use session::SessionCommand;
 
 use component::ComponentCommand;
@@ -17,23 +21,25 @@ use std::{
     path::PathBuf,
 };
 
-/// Your terminals and apps, together in one space.
+/// Your terminals and apps, together in one space 🐀🌌
 #[derive(Parser)]
 #[command(
     version,
-    after_help = "IDs are stable for this Ratspace run. Tab focus also accepts its number."
+    styles = help::STYLES,
+    defer(help::grouped),
+    after_help = "Run 'ratspace help <COMMAND>' for details."
 )]
 pub(crate) struct Cli {
-    /// Force direct TTY output even when a graphical display is set.
+    /// Use the current virtual console (TTY).
     #[arg(long)]
     pub tty: bool,
-    /// Run a local Wayland workspace without a host display or GPU.
+    /// Start a desktop without a display or GPU.
     #[arg(long, conflicts_with = "tty")]
     pub headless: bool,
-    /// Set the virtual output size in pixels (default 1920x1080).
+    /// Set the headless resolution (default 1920x1080).
     #[arg(long, requires = "headless", value_name = "WIDTHxHEIGHT")]
     pub size: Option<crate::output::headless::VirtualSize>,
-    /// Target a named session, or name a foreground --headless workspace.
+    /// Select a session or name a headless desktop.
     #[arg(
         long,
         short = 's',
@@ -45,7 +51,7 @@ pub(crate) struct Cli {
     /// Connect to a specific Ratspace API socket.
     #[arg(long, global = true, value_name = "PATH")]
     pub socket: Option<PathBuf>,
-    /// Print command results or headless startup information as JSON.
+    /// Print results or headless startup info as JSON.
     #[arg(long, global = true)]
     pub json: bool,
     #[command(subcommand)]
@@ -54,6 +60,35 @@ pub(crate) struct Cli {
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
+    #[command(hide = true)]
+    PortalPicker,
+    /// List paired devices and SSH hosts, or sessions on HOST.
+    Remotes { host: Option<String> },
+    /// Make a one-use P2P invitation and QR code.
+    #[cfg(feature = "p2p")]
+    Pair,
+    /// Trust a device using its invitation.
+    #[cfg(feature = "p2p")]
+    Join { invitation: String },
+    /// List paired devices or revoke a machine's access.
+    #[cfg(feature = "p2p")]
+    Devices {
+        #[arg(long)]
+        revoke: Option<String>,
+    },
+    #[cfg(feature = "p2p")]
+    #[command(hide = true)]
+    PeerHost,
+    /// Share a local port with a paired device.
+    ///
+    /// Access lasts until the P2P service stops or you revoke it with --remove.
+    #[cfg(feature = "p2p")]
+    AllowPort {
+        device: String,
+        port: u16,
+        #[arg(long)]
+        remove: bool,
+    },
     /// Save, restore and share Space workflows.
     Snapshot {
         #[command(subcommand)]
@@ -70,25 +105,41 @@ pub(crate) enum Command {
     },
     #[command(hide = true)]
     Host(crate::session::Host),
-    /// Create or resume a desktop. Omit NAME for the picker or an automatic name with --headless or --json.
+    /// Create or resume a session.
     Open(session::Open),
-    /// View a running session without creating one.
+    /// Restricted stdio endpoint for remote session clients.
+    #[command(hide = true)]
+    Bridge { name: crate::session::Name },
+    /// Connect to a local or remote session.
     Attach {
-        name: Option<crate::session::Name>,
+        /// Local NAME or remote HOST:NAME.
+        name: Option<String>,
+        /// Show the desktop inside this terminal.
+        #[arg(long, conflicts_with = "tty")]
+        tui: bool,
         /// Display the session on the current virtual console.
         #[arg(long)]
         tty: bool,
     },
-    /// Switch the current window or console to another running session.
+    /// Switch to another running session.
     Switch { name: crate::session::Name },
-    /// Disconnect a viewer and leave the session running.
+    /// Disconnect and keep programs running.
     Detach { name: Option<crate::session::Name> },
-    /// Manage local persistent desktops.
+    /// Manage running sessions and saved layouts.
     Session {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// Run a command in a new pane. Pass argv after --.
+    /// Open a terminal in the active tab, even if the session is empty.
+    Spawn {
+        /// Use this numbered tab, creating it if needed.
+        #[arg(long)]
+        tab: Option<std::num::NonZeroUsize>,
+        /// Start here instead of inheriting the focused pane's directory.
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Run a command in a new pane.
     Run {
         /// Group the pane with this tab, creating the tab if needed.
         #[arg(long)]
@@ -100,17 +151,18 @@ pub(crate) enum Command {
         label: Option<String>,
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// Command and arguments to run after --.
         #[arg(last = true, required = true)]
         argv: Vec<String>,
     },
-    /// Save a graphical window or terminal pane as a PNG and print its path.
+    /// Save a window or terminal as a PNG and print its path.
     Screenshot { target: String },
     /// Read the visible screen of a pane or labeled command.
     Capture {
         #[arg(short = 'b', long)]
         pane: String,
     },
-    /// Type a single line, submit it or send a key such as Ctrl+C.
+    /// Send text or a keystroke to a pane.
     Send {
         #[arg(short = 'b', long)]
         pane: String,
@@ -121,7 +173,7 @@ pub(crate) enum Command {
         #[arg(value_name = "TEXT")]
         text: Option<String>,
     },
-    /// Wait for a labeled command or pane ID and return its exit code.
+    /// Wait for a command or pane and return its exit code.
     Wait {
         id: String,
         #[arg(long)]
@@ -134,7 +186,7 @@ pub(crate) enum Command {
         #[arg(long)]
         tab: std::num::NonZeroUsize,
     },
-    /// Share a pane across selected tabs or all current and future tabs.
+    /// Show a pane on selected tabs or all tabs.
     Pin {
         id: String,
         #[arg(
@@ -151,7 +203,7 @@ pub(crate) enum Command {
     Unpin { id: String },
     /// Close a pane by ID or label.
     Close { id: String },
-    /// Change the desktop view.
+    /// Switch between tiled panes and Space.
     Mode {
         #[arg(value_parser=["space","multiplexer"])]
         mode: String,
@@ -159,7 +211,7 @@ pub(crate) enum Command {
         #[arg(long)]
         fit: bool,
     },
-    /// Create, launch and inspect native Ratatui panes.
+    /// Create, launch or inspect a component.
     #[command(
         after_help = "Try `ratspace component new my-panel`, edit my-panel/src/main.rs, then run `ratspace component run my-panel --json`. Use the returned pane ID with `ratspace component inspect ID`."
     )]
@@ -192,13 +244,15 @@ pub(crate) enum Command {
         #[arg(long)]
         pane: Option<String>,
     },
-    /// Wait for approval in Activity. Returns success only on approval.
+    /// Request approval in Notifications.
+    ///
+    /// Wait for a decision and return success only on approval.
     Ask {
         #[arg(long)]
         pane: Option<String>,
         question: String,
     },
-    /// Approve or deny one pending request by pane and request number.
+    /// Approve or deny a pending request.
     Answer {
         pane: String,
         request: u64,
@@ -216,7 +270,7 @@ pub(crate) enum Command {
         #[arg(long, num_args=1.., allow_hyphen_values=true)]
         resume: Vec<String>,
     },
-    /// Inspect the whole workspace.
+    /// Inspect the desktop or import remote panes.
     Workspace {
         #[command(subcommand)]
         command: WorkspaceCommand,
@@ -228,7 +282,7 @@ pub(crate) enum Command {
     },
     /// Stream workspace events.
     Events,
-    /// Reload the running desktop's configuration without restarting programs.
+    /// Reload settings without restarting programs.
     Reload,
     /// Check that Ratspace is responding.
     Ping,
@@ -240,12 +294,44 @@ pub(crate) enum EntityCommand {
     List,
     /// Inspect an item by ID, or use the current context.
     Inspect { id: Option<String> },
-    /// Focus an item by ID.
+    /// Focus by ID or, for tabs, by number.
     Focus { id: String },
 }
 
 #[derive(Subcommand)]
 pub(crate) enum WorkspaceCommand {
+    /// Retry an offline workspace immediately.
+    Reconnect { target: String },
+    /// Forward a remote loopback port to this device.
+    Forward {
+        target: String,
+        port: u16,
+        #[arg(long)]
+        local: Option<u16>,
+        #[arg(long)]
+        stop: bool,
+    },
+    /// Share new clipboard text. Enable on both the host and the import.
+    Clipboard {
+        #[arg(value_parser=["on","off"])]
+        mode: String,
+        #[arg(long)]
+        target: Option<String>,
+    },
+    /// List the remote tabs and panes without importing them.
+    Browse { target: String },
+    /// Import a session, one tab or a single pane into the current tab.
+    Import {
+        target: String,
+        #[arg(long, conflicts_with = "pane")]
+        tab: Option<String>,
+        #[arg(long)]
+        pane: Option<String>,
+    },
+    /// Disconnect locally, leaving remote processes running.
+    Disconnect { target: String },
+    /// List connected or offline workspaces.
+    Imports,
     /// Show rendering counters for the current attachment.
     Stats,
     /// Show the current workspace state.
@@ -299,6 +385,33 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     let mut params = json!({});
     let mut wait_timeout = None;
     let (method, target) = match command {
+        Command::PortalPicker => return crate::compositor::state::cast::choose(),
+        Command::Remotes { host } => return remotes::list(host.as_deref(), json_output),
+        #[cfg(feature = "p2p")]
+        Command::AllowPort {
+            device,
+            port,
+            remove,
+        } => {
+            return crate::p2p::manage(
+                json!({"cmd":"allow","host":device,"port":port,"remove":remove}),
+                json_output,
+            );
+        }
+        #[cfg(feature = "p2p")]
+        Command::PeerHost => return crate::p2p::serve(),
+        #[cfg(feature = "p2p")]
+        Command::Pair => return crate::p2p::manage(json!({"cmd":"pair"}), json_output),
+        #[cfg(feature = "p2p")]
+        Command::Join { invitation } => {
+            return crate::p2p::manage(json!({"cmd":"join","ticket":invitation}), json_output);
+        }
+        #[cfg(feature = "p2p")]
+        Command::Devices { revoke: None } => return remotes::devices(json_output),
+        #[cfg(feature = "p2p")]
+        Command::Devices { revoke: Some(host) } => {
+            return crate::p2p::manage(json!({"cmd":"revoke","host":host}), json_output);
+        }
         Command::Snapshot { action } => match action {
             snapshots::Action::Save { name, panes } => {
                 params["panes"] = json!(panes);
@@ -315,18 +428,42 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
         },
         Command::ResumeComponent { name } => return crate::session::resume::component(name),
         Command::ResumePane { argv } => return crate::session::resume::confirm(argv),
-        Command::Host(host) => return host.run(),
+        Command::Host(host) => {
+            #[cfg(feature = "p2p")]
+            crate::p2p::resume();
+            return host.run();
+        }
         Command::Open(start) => {
             if explicit_target {
                 bail!("pass the session name directly to open");
             }
             return session::open(start, json_output, pane_socket);
         }
-        Command::Attach { name, tty } => {
+        Command::Bridge { name } => return session::bridge(name),
+        Command::Attach { name, tty, tui } => {
             if explicit_target || json_output {
                 bail!("use ratspace attach [NAME] [--tty]");
             }
-            return session::attach(name, tty, pane_socket);
+            let terminal = tui
+                || (!tty
+                    && pane_socket.is_none()
+                    && std::io::stdin().is_terminal()
+                    && (std::env::var_os("SSH_TTY").is_some()
+                        || (!crate::output::has_display() && !crate::output::detect_tty())));
+            if let Some(target) = name.as_deref().filter(|s| s.contains(':')) {
+                if terminal {
+                    let client = crate::session::remote::connect(target)?;
+                    return ratspace_tui::run(client, &crate::Config::load()?.keyboard.tui_leader);
+                }
+                return session::remote_view(target, tty, pane_socket);
+            }
+            return session::attach(
+                name.map(|n| n.parse().map_err(anyhow::Error::msg))
+                    .transpose()?,
+                tty,
+                terminal,
+                pane_socket,
+            );
         }
         Command::Switch { name } => {
             if !explicit_target && inherited_socket.is_none() {
@@ -360,6 +497,17 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
             return session::run(command, json_output);
         }
         Command::Builtin { name } => return name.run(),
+        Command::Spawn { tab, cwd } => {
+            if let Some(tab) = tab {
+                params["tab"] = json!(tab);
+            }
+            if let Some(cwd) = cwd {
+                let cwd = cwd.canonicalize().context("resolve terminal directory")?;
+                anyhow::ensure!(cwd.is_dir(), "expected a terminal directory");
+                params["cwd"] = json!(cwd);
+            }
+            ("pane.spawn".into(), None)
+        }
         Command::Run {
             tab,
             argv,
@@ -570,6 +718,57 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
             ("pane.status".into(), Some(pane))
         }
         Command::Workspace {
+            command:
+                WorkspaceCommand::Forward {
+                    target,
+                    port,
+                    local,
+                    stop,
+                },
+        } => {
+            params = json!({"target":target,"port":port,"local":local.unwrap_or(port),"stop":stop});
+            ("workspace.forward".into(), None)
+        }
+        Command::Workspace {
+            command: WorkspaceCommand::Clipboard { mode, target },
+        } => {
+            params = json!({"target":target,"enabled":mode=="on"});
+            ("workspace.clipboard".into(), None)
+        }
+        Command::Workspace {
+            command: WorkspaceCommand::Reconnect { target },
+        } => {
+            params = json!({"target":target});
+            ("workspace.reconnect".into(), None)
+        }
+        Command::Workspace {
+            command: WorkspaceCommand::Browse { target },
+        } => {
+            params = json!({"target":target});
+            ("workspace.browse".into(), None)
+        }
+        Command::Workspace {
+            command: WorkspaceCommand::Import { target, tab, pane },
+        } => {
+            params = json!({"target":target});
+            if let Some(id) = tab {
+                params["tab"] = json!(id);
+            }
+            if let Some(id) = pane {
+                params["pane"] = json!(id);
+            }
+            ("workspace.import".into(), None)
+        }
+        Command::Workspace {
+            command: WorkspaceCommand::Disconnect { target },
+        } => {
+            params = json!({"target":target});
+            ("workspace.disconnect".into(), None)
+        }
+        Command::Workspace {
+            command: WorkspaceCommand::Imports,
+        } => ("workspace.imports".into(), None),
+        Command::Workspace {
             command: WorkspaceCommand::Stats,
         } => ("workspace.stats".into(), None),
         Command::Workspace {
@@ -586,7 +785,11 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     if let Some(id) = target {
         params["id"] = Value::String(id);
     }
-    let (mut result, mut reader) = request(stream, &method, &params)?;
+    let (mut result, mut reader) = if method == "pane.spawn" {
+        session::spawn(stream, &params)?
+    } else {
+        request(stream, &method, &params)?
+    };
     // Printing a terminal's own output back to it creates an unbounded feedback loop.
     if method == "component.watch"
         && params["name"] == "terminal.output"
@@ -647,6 +850,10 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     }
     if !json_output {
         match method.as_str() {
+            "workspace.import" => {
+                println!("{}", import_summary(&result)?);
+                return Ok(());
+            }
             "config.reload" => {
                 println!("Config reloaded");
                 return Ok(());
@@ -659,7 +866,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
                 println!("{}", result["text"].as_str().unwrap_or_default());
                 return Ok(());
             }
-            "pane.run" => {
+            "pane.run" | "pane.spawn" => {
                 println!("{}", result["id"].as_str().unwrap_or_default());
                 return Ok(());
             }
@@ -689,8 +896,8 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
             return Ok(());
         }
     }
-    let mut output = std::io::stdout().lock();
     if matches!(method.as_str(), "events.subscribe" | "component.watch") {
+        let mut output = std::io::stdout().lock();
         writeln!(output, "{result}")?;
         output.flush()?;
         reader.get_ref().set_read_timeout(None)?;
@@ -714,7 +921,7 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     }
     if method == "component.get" && !json_output {
         writeln!(
-            output,
+            std::io::stdout().lock(),
             "{}",
             result["text"].as_str().unwrap_or("Waiting for first frame")
         )?;
@@ -723,47 +930,34 @@ pub(crate) fn run(cli: Cli) -> Result<()> {
     if matches!(method.as_str(), "pane.status" | "cost.report") && !json_output {
         return Ok(());
     }
-    if json_output || method == "component.inputs" || !result.is_array() {
-        writeln!(output, "{result:#}")?;
-    } else if let Some(items) = result.as_array() {
-        for item in items {
-            if method == "timeline.list" {
-                writeln!(
-                    output,
-                    "{}  {}  {}  {}",
-                    item["time"],
-                    item["pane"].as_str().unwrap_or(""),
-                    item["label"].as_str().unwrap_or(""),
-                    item["detail"].as_str().unwrap_or("")
-                )?;
-                continue;
-            }
-            if let Some(method) = item["method"].as_str().or_else(|| item["name"].as_str()) {
-                writeln!(
-                    output,
-                    "{method}  {}",
-                    item["description"].as_str().unwrap_or("")
-                )?;
-                continue;
-            }
-            let id = item["id"].as_str().unwrap_or("?");
-            let focus = if item["focused"] == true { "*" } else { " " };
-            let description = item["label"]
-                .as_str()
-                .or_else(|| item["component"].as_str())
-                .or_else(|| item["number"].as_str())
-                .or_else(|| item["app_id"].as_str())
-                .or_else(|| item["tab"].as_str())
-                .unwrap_or("");
-            // Wayland clients supply their own app IDs.
-            writeln!(
-                output,
-                "{focus} {id} {}",
-                description.replace(char::is_control, "")
-            )?;
-        }
+    if json_output {
+        writeln!(std::io::stdout().lock(), "{result:#}")?;
+        return Ok(());
     }
-    Ok(())
+    lists::print(&method, &result)
+}
+
+fn import_summary(result: &Value) -> Result<String> {
+    let target = result["target"].as_str().context("missing import target")?;
+    let count = result["panes"].as_u64().context("missing pane count")?;
+    if count == 0 {
+        return Ok(format!("Connected to {target}. No panes to import yet."));
+    }
+    let noun = if count == 1 { "pane" } else { "panes" };
+    let tabs: Vec<_> = result["local_tabs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .collect();
+    let destination = match tabs.as_slice() {
+        [] => String::new(), // Older hosts only report counts.
+        [tab] => format!(" into local tab {tab}"),
+        [others @ .., last] => format!(" into local tabs {} and {last}", others.join(", ")),
+    };
+    Ok(format!(
+        "Imported {count} {noun} from {target}{destination}."
+    ))
 }
 
 fn connect(session: Option<crate::session::Name>, socket: Option<PathBuf>) -> Result<UnixStream> {
@@ -797,6 +991,7 @@ fn discover_socket() -> Result<UnixStream> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn virtual_size_only_applies_to_headless_output() {
         let options =

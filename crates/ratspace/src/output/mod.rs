@@ -1,5 +1,5 @@
 #[cfg(feature = "tty")]
-mod cursor;
+pub(crate) mod cursor;
 pub(crate) mod headless;
 mod scene;
 pub(crate) mod shared;

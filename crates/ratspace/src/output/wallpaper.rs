@@ -113,6 +113,7 @@ pub(super) fn cover(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn center_crop_preserves_landscape_and_portrait_aspect_ratios() {
         let crop = cover((1600, 900).into(), (600, 900).into());

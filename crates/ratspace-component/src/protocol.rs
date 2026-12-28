@@ -112,7 +112,8 @@ impl Image {
 }
 
 #[derive(Default)]
-pub(super) struct Encoder {
+#[doc(hidden)]
+pub struct Encoder {
     config: serde_json::Value,
     config_changed: bool,
     previous: Buffer,

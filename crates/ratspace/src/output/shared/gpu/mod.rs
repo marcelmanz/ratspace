@@ -37,6 +37,10 @@ pub(crate) struct Gpu {
 }
 
 impl Gpu {
+    pub(crate) fn device(&self) -> u64 {
+        self.node.dev_id()
+    }
+
     pub fn new(device: u64) -> Result<Self> {
         // Never open a primary node or accept a path from the viewer.
         let node = DrmNode::from_dev_id(device)?;
@@ -117,6 +121,11 @@ pub(crate) struct GpuSurface {
 }
 
 impl GpuSurface {
+    pub(crate) fn front(&mut self) -> Option<&mut Dmabuf> {
+        let slot = self.next ^ 1;
+        self.sent[slot].then_some(&mut self.buffers[slot])
+    }
+
     /// Read only the closing pane, once, before the front slot is reused.
     pub(crate) fn snapshot_region(
         &mut self,
@@ -205,6 +214,10 @@ pub(crate) struct Readback {
 }
 
 impl Readback {
+    pub(crate) fn memory(&self) -> &Surface {
+        &self.surface
+    }
+
     pub(crate) fn snapshot_region(
         &self,
         rect: Rectangle<i32, Physical>,

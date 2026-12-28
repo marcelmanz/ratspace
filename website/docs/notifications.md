@@ -8,6 +8,8 @@ In Space, banners appear beside the source pane when possible. Otherwise they ap
 
 <div id="banner-demo"></div>
 
+[Imported panes](remotes.md#import-into-your-current-desktop) show alerts here. If you click an action, it runs on the server. For graphical apps, Ratspace must handle desktop notifications on that machine.
+
 ## Visibility
 
 Press <kbd>s</kbd> in Notifications. Use <kbd>↑</kbd> and <kbd>↓</kbd> to select a setting, <kbd>←</kbd> and <kbd>→</kbd> to change it. <kbd>Enter</kbd> saves, <kbd>Esc</kbd> cancels.
@@ -45,8 +47,13 @@ max_visible = 3
 
 ## Test a notification
 
+Run either command in a Ratspace terminal. The first sends a terminal alert. The second uses the desktop notification service.
+
 ```sh
+printf '\033]9;Terminal task finished\007'
 notify-send "Build complete" "All tests passed"
 ```
 
-No banner? Another desktop or session may own the D-Bus notification service. Program reports and approvals still work.
+If only the first works, another desktop or session may be handling D-Bus notifications.
+
+Terminal programs can use OSC 9, 99 or 777. A bell also works when the terminal is unfocused.

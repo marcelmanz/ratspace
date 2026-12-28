@@ -1,8 +1,9 @@
 //! The scratchpad's world coordinates and interaction state.
 
 use super::{Animation, State};
-use crate::multiplexer::PaneId;
+use crate::multiplexer::{Multiplexer, PaneId};
 use anyhow::{Context, Result};
+use ratatui::layout::Rect;
 use rustc_hash::FxHashMap;
 use smithay::reexports::wayland_server::protocol::wl_surface::WlSurface;
 use std::time::Instant;
@@ -14,11 +15,13 @@ mod snapshot;
 mod view;
 
 /// Add space at each split without changing the size of the terminal screens.
-fn spaced_tabs(
-    tabs: Vec<(usize, Vec<(PaneId, ratatui::layout::Rect)>)>,
-) -> Vec<(usize, Vec<(PaneId, ratatui::layout::Rect)>)> {
-    tabs.into_iter()
-        .map(|(tab, panes)| {
+fn spaced_tabs(mux: &Multiplexer, area: Rect) -> Vec<(usize, Vec<(PaneId, Rect)>)> {
+    mux.space_tabs(area)
+        .into_iter()
+        .map(|(tab, mut panes)| {
+            if imported_layout(mux, &mut panes) {
+                return (tab, panes);
+            }
             let mut xs: Vec<_> = panes
                 .iter()
                 .map(|(_, rect)| rect.x)
@@ -48,6 +51,44 @@ fn spaced_tabs(
             (tab, panes)
         })
         .collect()
+}
+
+/// Keep relative positions inside a remote tab. Mixed tabs use local tiling,
+/// and manually moved items still override this initial placement.
+fn imported_layout(mux: &Multiplexer, panes: &mut [(PaneId, Rect)]) -> bool {
+    let Some(source) = panes.first().and_then(|(id, _)| mux.pane(*id)?.remote()) else {
+        return false;
+    };
+    let mut origin = (i32::MAX, i32::MAX);
+    let mut positions = Vec::with_capacity(panes.len());
+    for &(id, _) in panes.iter() {
+        let Some(a) = mux
+            .pane(id)
+            .and_then(|p| p.remote())
+            .filter(|r| r.key == source.key)
+            .and_then(|r| r.space)
+        else {
+            return false;
+        };
+        if a.width == 0
+            || a.height == 0
+            || u32::from(a.width) * u32::from(a.height) > ratspace_component::protocol::MAX_CELLS
+        {
+            return false;
+        }
+        positions.push(a);
+        origin.0 = origin.0.min(a.x);
+        origin.1 = origin.1.min(a.y);
+    }
+    for ((_, rect), a) in panes.iter_mut().zip(positions) {
+        *rect = Rect::new(
+            a.x.saturating_sub(origin.0).min(65535) as u16,
+            a.y.saturating_sub(origin.1).min(65535) as u16,
+            a.width,
+            a.height,
+        );
+    }
+    true
 }
 
 /// Place equally sized tab groups in a compact grid, centering the last row.
@@ -261,9 +302,11 @@ impl Space {
                 .max(1.0) as u16,
         )
     }
+
     pub(in crate::compositor) fn item(&self, target: &Target) -> Option<&SpaceItem> {
         self.items.iter().find(|item| &item.target == target)
     }
+
     pub(in crate::compositor) fn at(
         &self,
         x: f64,
@@ -489,6 +532,7 @@ impl State {
                 .into(),
         ))
     }
+
     /// Raise a pane and its associated app surfaces together.
     pub(super) fn raise_space_pane(&mut self, target: &Target) {
         let pane = match target {

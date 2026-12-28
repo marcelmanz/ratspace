@@ -12,7 +12,8 @@ keywords = ["wayland", "compositor", "terminal", "multiplexer", "ratatui"]
 categories = ["command-line-utilities", "gui"]
 
 [features]
-default = []
+default = ["p2p", "tty"]
+p2p = ["dep:iroh", "dep:tokio", "dep:qrcode"]
 tty = [
     "smithay/backend_udev",
     "smithay/backend_libinput",
@@ -21,10 +22,14 @@ tty = [
 ]
 
 [dependencies]
+iroh = { version = "1.7", default-features = false, features = ["tls-aws-lc-rs"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread","macros","net","io-util","sync","time"], optional = true }
+qrcode = { version = "0.14", default-features = false, optional = true }
 anyhow.workspace = true
 async-channel = "2.5"
 base64 = "0.22"
 clap = { version = "4.6", features = ["derive"] }
+comfy-table = "8.0.1"
 copypasta = "0.10"
 crossterm = "0.29.0"
 dirs = "7.0"
@@ -43,11 +48,14 @@ portable-pty = "0.9.0"
 raw-window-handle = "0.6"
 ratatui = { workspace = true, features = ["crossterm","unstable-rendered-line-info"] }
 ratatui-smithay.workspace = true
-ratspace-component = { version = "0.4.0", path = "../ratspace-component" }
+ratspace-component = { version = "0.5.0", path = "../ratspace-component" }
+ratspace-protocol = { version = "0.5.0", path = "../ratspace-protocol" }
+ratspace-client = { version = "0.5.0", path = "../ratspace-client" }
+ratspace-tui = { version = "0.5.0", path = "../ratspace-tui" }
 regex = "1"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 rustc-hash.workspace = true
-rustix = { version = "1.1.6", features = ["param", "net", "fs", "process"] }
+rustix = { version = "1.1.6", features = ["param", "net", "fs", "process", "termios"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 shell-words = "1"

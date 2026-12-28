@@ -1,14 +1,18 @@
 # Sessions
 
-**Detach with <kbd>Super</kbd>+<kbd>D</kbd>** to keep your programs running. Run `ratspace attach` to return.
+A session is a running desktop, including its tabs, shells, apps and components.
 
-On the splash screen, press <kbd>Enter</kbd> for a new desktop or <kbd>o</kbd> to open a running or saved session. To name one, run `ratspace open work`. Run it again to return to `work`.
+- **Start or return** with `ratspace open work`. Here `work` is the session name.
+- **Detach** with <kbd>Super</kbd>+<kbd>D</kbd> to leave programs running. Return with `ratspace attach work`.
+- **Choose a session** with <kbd>o</kbd> on the welcome screen or `ratspace open` in a shell.
 
 Closing the window stops your programs. To detach instead, set `detach_on_close = true` under `[compositor]` in your [config](configuration.md).
 
 ## Switch sessions
 
-Press <kbd>Super</kbd>+<kbd>C</kbd> and choose **Sessions**, or run `ratspace open`. Switching keeps the previous session running. Each session supports one display at a time.
+Press <kbd>Super</kbd>+<kbd>C</kbd> and choose **Sessions**. Switching leaves the previous session running.
+
+To use two sessions side by side, [import panes](remotes.md#import-into-your-current-desktop) from **Remotes → This machine**.
 
 [![Sessions with running and saved desktops](../components/sessions.png)](../components/sessions.png)
 
@@ -42,6 +46,7 @@ Press <kbd>y</kbd> then <kbd>Enter</kbd> to rerun, or <kbd>Enter</kbd> for a she
 | --- | --- |
 | List running sessions | `ratspace session list` |
 | List saved layouts | `ratspace session saved` |
+| Open a terminal, even in an empty session | `ratspace -s work spawn` |
 | Rename | `ratspace session rename work orbit` |
 | Reload settings | `ratspace -s work reload` |
 | Switch | `ratspace -s work switch docs` |
@@ -57,4 +62,4 @@ ratspace -s work wait build
 ratspace -s work capture -b build
 ```
 
-Run `ratspace attach work` on the same machine to see the desktop.
+Attach locally with `ratspace attach work` or [connect from another computer](remotes.md). One local display and multiple remote viewers can share the session.

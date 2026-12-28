@@ -11,6 +11,7 @@ impl State {
         if self.space.transition.is_some() {
             return Ok(());
         }
+        self.exit_fullscreen()?;
         self.resize_drag = None;
         self.floating_exit = None;
         self.tab_transition = None;
@@ -30,8 +31,7 @@ impl State {
                 .multiplexer
                 .as_ref()
                 .context("multiplexer unavailable")?;
-            let tabs =
-                spaced_tabs(mux.space_tabs(ratatui::layout::Rect::new(0, 0, mux_cols, mux_rows)));
+            let tabs = spaced_tabs(mux, ratatui::layout::Rect::new(0, 0, mux_cols, mux_rows));
             // Saved space geometry is valid only while its tab layout is unchanged.
             for (tab, panes) in &tabs {
                 if !self
@@ -253,10 +253,8 @@ impl State {
                 .collect();
             let (layout_cols, layout_rows) = self.space.layout_size;
             self.space.saved_layout = spaced_tabs(
-                self.multiplexer
-                    .as_ref()
-                    .unwrap()
-                    .space_tabs(ratatui::layout::Rect::new(0, 0, layout_cols, layout_rows)),
+                self.multiplexer.as_ref().unwrap(),
+                ratatui::layout::Rect::new(0, 0, layout_cols, layout_rows),
             );
             self.space.pending_zoom = 0.0;
             self.space.wheel_zoom_remainder = 0.0;

@@ -129,6 +129,7 @@ impl Capture {
         }
         true
     }
+
     fn reset(&mut self) {
         self.initial = false;
         self.revision = None;
@@ -138,6 +139,7 @@ impl Capture {
         self.image = None;
         self.status.clear();
     }
+
     fn forward(&mut self, manual: bool) {
         if let (Some(dest), Some(path)) = (&self.destination, &self.path) {
             // An auto-capture must not feed its own changes back into the source.
@@ -154,6 +156,7 @@ impl Capture {
                 .unwrap_or_else(|e| e.to_string());
         }
     }
+
     fn publish(
         &mut self,
         path: String,
@@ -167,6 +170,7 @@ impl Capture {
         self.forward(manual);
         Ok(())
     }
+
     fn grab(&mut self, trigger: Trigger) -> anyhow::Result<()> {
         let Some((id, _)) = self.windows.get(self.index) else {
             return Ok(());
@@ -216,6 +220,7 @@ impl Component for Capture {
             .input(EXIT)
             .output(SCREENSHOT)
     }
+
     fn message(&mut self, msg: &PortMessage) -> bool {
         if !self.auto_capture
             || !(CAPTURE.read(msg).ok().flatten().is_some()
@@ -234,11 +239,13 @@ impl Component for Capture {
         }
         true
     }
+
     fn disconnected(&mut self, _: &str) -> bool {
         self.auto_capture = false;
         self.refresh();
         true
     }
+
     fn tick(&mut self) -> bool {
         let previous = self.destination.clone();
         let before = self.revision;
@@ -271,6 +278,7 @@ impl Component for Capture {
         }
         changed
     }
+
     fn event(&mut self, event: Event) -> bool {
         if matches!(event, Event::Resize(..) | Event::FocusGained) {
             return self.first_frame();

@@ -77,6 +77,7 @@ pub(crate) fn component(name: String) -> Result<()> {
                 .wrap(widgets::Wrap { trim: false })
                 .render(buf.area, buf);
         }
+
         fn event(&mut self, event: Event) -> bool {
             let Event::Key(key) = event else {
                 return false;

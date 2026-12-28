@@ -7,6 +7,8 @@ mod config;
 mod multiplexer;
 mod notifications;
 mod output;
+#[cfg(feature = "p2p")]
+mod p2p;
 mod session;
 mod terminal;
 mod ui;

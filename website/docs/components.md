@@ -1,30 +1,43 @@
 # Components
 
-Components are [Ratatui](https://ratatui.rs/) panes that share data with terminals, apps and each other. Try the demos below.
+A component is a small program with its own pane. It can use data from a terminal, a graphical app or another component.
+
+In a Git project, connect **Explorer** to **Diff**. Explorer sends the path of the selected file to Diff. As you move through modified files, the patch updates beside the file list.
+
+<div id="component-picker"></div>
 
 <div class="component-start">
 <section>
 
 ## Open a component
 
-Press <kbd>Super</kbd>+<kbd>C</kbd>. Browse with the arrows or search with <kbd>/</kbd>. Press <kbd>Enter</kbd> to open.
+Press <kbd>Super</kbd>+<kbd>C</kbd>. Browse with the arrows or search with <kbd>/</kbd>. Press <kbd>Enter</kbd> to open a component connected to the focused pane.
 
 </section>
 <section>
 
 ## Connect panes
 
-In Space, drag **⊕** from the sender to the receiver. Yellow dots show updates. Click **⊖** to move a link. Click empty space to disconnect.
+In Space (<kbd>Super</kbd>+<kbd>Space</kbd>), drag **⊕** from sender to receiver. Yellow dots show updates. Click **⊖**, then a new pane to reconnect or empty space to disconnect.
 
 </section>
 </div>
 
+## Try it with two apps
+
+1. Open a browser and a chat app in separate panes. Click the chat's message box.
+2. Focus the browser and open **Window Capture**. It takes a screenshot.
+3. In Space, drag **⊕** from Window Capture to the chat pane. If the app accepts pasted images, the screenshot appears in your draft.
+
 ## How panes share updates
 
-- **State** holds the latest value, such as a selected file.
-- **Signals** announce events, such as a save, to current connections.
-- **Streams** deliver continuous output, such as test logs.
-- **Workspace** includes every pane in the session. In Notifications, Processes and Costs, <kbd>Tab</kbd> switches between connected panes and the workspace.
+| Kind | What the receiver gets | Example |
+| --- | --- | --- |
+| State | The latest value, even if you connect later | Explorer's selected file |
+| Signal | An event after you connect | Watcher reports a save |
+| Stream | New output as it arrives | Runner's test log |
+
+In Notifications, Processes and Costs, press <kbd>Tab</kbd> to switch between connected panes and the **workspace** (all panes in this session).
 
 <details id="component-ports">
 <summary>Component inputs and outputs</summary>
@@ -43,16 +56,17 @@ In Space, drag **⊕** from the sender to the receiver. Yellow dots show updates
 | [Costs](#costs) | Usage reports | Token counts and cost estimates |
 | [Snapshots](#snapshots) | Selected panes | Reusable workflow |
 | [Sessions](#sessions) | Running and saved desktops | Attached session |
+| [Remotes](#remotes) | SSH hosts and paired devices | Live panes, tabs or workspaces |
 
 </details>
 
 ### Paste into a terminal or app
 
-Drag from a component to the destination pane. **Window Capture** sends its current image immediately. **Prompt Builder** waits for review. In **Explorer**, **Diff**, **Runner** or **Watcher**, press <kbd>Ctrl</kbd>+<kbd>Y</kbd> to send the selection, patch, latest output or watched directory.
+Connect the component to the destination pane. **Window Capture** pastes immediately. **Prompt Builder** waits for review.
 
-Terminals get a draft with file paths. Apps get text or the file through a private paste. If the app can't take focus, press <kbd>Ctrl</kbd>+<kbd>V</kbd> there.
+Press <kbd>Ctrl</kbd>+<kbd>Y</kbd> to paste from **Explorer** (selected file), **Diff** (patch), **Runner** (last output) or **Watcher** (directory).
 
-<div id="component-picker"></div>
+Terminals receive file paths for attachments. If the destination app didn't get focus, switch to it and press <kbd>Ctrl</kbd>+<kbd>V</kbd>.
 
 ## Automate a project
 
@@ -64,9 +78,9 @@ Try `**/*.rs !**/generated/**` to watch Rust files outside generated directories
 
 ### Runner
 
-Open Runner from Watcher. Type `cargo test` or pick a preset with <kbd>Tab</kbd>. <kbd>Enter</kbd> runs it once.
+With Watcher focused, open Runner. Type `cargo test` or choose a preset with <kbd>Tab</kbd>. Press <kbd>Enter</kbd> to run once.
 
-For **auto-run on the next save**, press <kbd>Ctrl</kbd>+<kbd>A</kbd> while editing or <kbd>a</kbd> after a run. <kbd>Esc</kbd> stops the command and automation.
+To run on each matching save, press <kbd>Ctrl</kbd>+<kbd>A</kbd> while editing or <kbd>a</kbd> after a run. Press <kbd>Esc</kbd> to stop the command and turn off auto-run.
 
 <div class="component-demo" data-example="runner"></div>
 
@@ -86,7 +100,9 @@ Connect an agent terminal and Window Capture. Type `Explain {{screenshot}}`. Rev
 
 <div class="component-demo" data-example="prompt-builder"></div>
 
-An output link takes priority. Use <kbd>Tab</kbd> to cycle targets or publish only. In review, <kbd>Enter</kbd> pastes a draft. **<kbd>Ctrl</kbd>+<kbd>P</kbd> submits once** to a terminal when ready. Check the target first. A shell may execute the prompt.
+Check the destination before sending. A connection from Prompt Builder sets the destination. Otherwise, press <kbd>Tab</kbd> to choose one. In review, <kbd>Enter</kbd> pastes a draft.
+
+**<kbd>Ctrl</kbd>+<kbd>P</kbd> submits once when the inputs are ready.** A shell may execute the prompt as a command.
 
 ### Notifications
 
@@ -148,8 +164,14 @@ Press <kbd>Super</kbd>+<kbd>Y</kbd> to search [text you copied](configuration.md
 
 Type words in any order to filter. Search covers the first 1 KiB of each entry.
 
-Copies marked as sensitive by a password manager aren't saved.
+Copies marked as sensitive by a password manager stay inside Ratspace and aren't saved.
+
+## Remotes
+
+Press <kbd>n</kbd> to add a [remote machine](remotes.md) or <kbd>S</kbd> to show SSH aliases. Select a pane and press <kbd>Enter</kbd> to import or focus it. Press <kbd>?</kbd> for shortcuts or <kbd>e</kbd> to [name and color a machine](remotes.md#give-a-machine-a-name-and-color).
+
+<div class="component-demo" data-example="remotes"></div>
 
 ## Create a component
 
-[Build a component](component-sdk.md) with Ratatui and [ratcn](https://ratcn.com/), then [connect its inputs and outputs](component-sdk.md#connect-panes-and-share-data).
+Use the [CLI](api.md#component-ports) to send data from a script. To build a pane with its own interface, use the [component SDK](component-sdk.md) with [Ratatui](https://ratatui.rs/) and [ratcn](https://ratcn.com/).

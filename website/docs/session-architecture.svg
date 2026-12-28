@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 432" role="img" aria-labelledby="title description">
+  <title id="title">One session, two display paths</title>
+  <desc id="description">The host on the server sends shared buffers to a local display. It also streams pane updates to terminal viewers and imported panes. Both paths return input to the host.</desc>
+  <defs>
+    <pattern id="stars" width="157" height="123" patternUnits="userSpaceOnUse">
+      <path d="M12 27h2m76 17h2m-48 54h2m81-14h2M79 9h1" stroke="#516482" stroke-width="2"/>
+      <path d="M25 67h6m-3-3v6" stroke="#8292a8"/>
+    </pattern>
+    <marker id="down" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#90c2f5"/>
+    </marker>
+    <marker id="up" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#ffca76"/>
+    </marker>
+    <style>
+      text { font: 19px sans-serif; text-anchor: middle; fill: #d3dfea }
+      .name { font-weight: bold; font-size: 21px; fill: #f0f6ff }
+      .caption { font: 18px monospace; fill: #a7bdd7 }
+      .box { fill: #18263b; stroke: #516683; stroke-width: 1.5 }
+      .data { stroke: #90c2f5; stroke-width: 2; fill: none; marker-end: url(#down) }
+      .input { stroke: #ffca76; stroke-width: 2; fill: none; marker-end: url(#up) }
+    </style>
+  </defs>
+  <rect width="600" height="432" rx="12" fill="#0c1423"/>
+  <rect width="600" height="432" rx="12" fill="url(#stars)" opacity=".6"/>
+  <rect x="18" y="18" width="564" height="94" rx="9" fill="#19273b" stroke="#ffca76" stroke-width="1.5"/>
+  <text class="name" x="300" y="55">Session host <tspan fill="#ffca76">· server:work</tspan></text>
+  <text x="300" y="87">Shells · Wayland apps · Components · Layout</text>
+  <path class="data" d="M118 113V201"/>
+  <path class="input" d="M139 203V115"/>
+  <path class="data" d="M399 113V201"/>
+  <path class="input" d="M420 203V115"/>
+  <rect x="28" y="138" width="200" height="39" rx="6" fill="#0c1423"/>
+  <rect x="260" y="138" width="298" height="39" rx="6" fill="#0c1423"/>
+  <text x="128" y="164">Shared buffers</text>
+  <text x="409" y="164">Unix socket · SSH · P2P</text>
+  <rect class="box" x="18" y="204" width="220" height="82" rx="8"/>
+  <text class="name" x="128" y="237">Local display</text>
+  <text class="caption" x="128" y="265">TTY / window</text>
+  <rect class="box" x="254" y="204" width="328" height="82" rx="8"/>
+  <text class="name" x="418" y="237">Session stream</text>
+  <text class="caption" x="418" y="265">ratspace-client</text>
+  <path class="data" d="M340 287V326"/>
+  <path class="input" d="M360 328V289"/>
+  <path class="data" d="M478 287V326"/>
+  <path class="input" d="M498 328V289"/>
+  <rect class="box" x="254" y="329" width="146" height="78" rx="8"/>
+  <rect class="box" x="412" y="329" width="170" height="78" rx="8"/>
+  <text x="327" y="361">Terminal</text>
+  <text x="327" y="386">viewer</text>
+  <text x="497" y="361">Native desktop</text>
+  <text x="497" y="386">or imports</text>
+  <path class="data" d="M52 324v22"/>
+  <path class="input" d="M52 393v-22"/>
+  <text x="136" y="343">Updates</text>
+  <text x="121" y="389">Input</text>
+</svg>

@@ -73,7 +73,8 @@ impl State {
         if self.meteors.active.is_none() && now < self.meteors.next {
             return;
         }
-        let visible = self.animations.enabled
+        let visible = self.fullscreen.is_none()
+            && self.animations.enabled
             && self.star_interval.is_some()
             && (self.empty_tab_sky()
                 || self.splash.as_ref().is_some_and(|s| s.idle)

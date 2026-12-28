@@ -238,6 +238,7 @@ impl Log {
 mod tests {
     use super::*;
     use std::io::Write;
+
     #[test]
     fn codex_cumulative_cache_and_partial_appends() {
         let mut f = tempfile::NamedTempFile::new().unwrap();

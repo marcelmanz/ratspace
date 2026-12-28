@@ -211,6 +211,7 @@ fn matches_cwd(path: &Path, cwd: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn fallback_never_guesses_between_concurrent_sessions() {
         let dir = tempfile::tempdir().unwrap();
@@ -253,6 +254,7 @@ impl SessionLog {
 #[cfg(test)]
 mod resume_tests {
     use super::*;
+
     #[test]
     fn only_a_valid_id_can_extend_the_resume_command() {
         let id = "019414d1-cd86-733d-a8fe-a1e387a05bd0";

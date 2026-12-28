@@ -113,11 +113,13 @@ impl SeatHandler for State {
         image: smithay::input::pointer::CursorImageStatus,
     ) {
         self.cursor_image = image;
+        self.cast.cursor_moved();
         self.request_redraw();
     }
 }
 
 impl smithay::wayland::tablet_manager::TabletSeatHandler for State {}
+
 delegate_cursor_shape!(State);
 
 /// Stores surface bookkeeping for each connected Wayland client.
@@ -130,6 +132,7 @@ pub(super) struct ClientState {
 /// Receives Wayland client connection and disconnection notifications.
 impl ClientData for ClientState {
     fn initialized(&self, _client_id: ClientId) {}
+
     fn disconnected(&self, _client_id: ClientId, _reason: DisconnectReason) {}
 }
 
@@ -215,9 +218,11 @@ impl XdgShellHandler for State {
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
-        if surface.is_initial_configure_sent() {
-            surface.send_configure();
-        }
+        self.app_fullscreen_request(surface, true);
+    }
+
+    fn unfullscreen_request(&mut self, surface: ToplevelSurface) {
+        self.app_fullscreen_request(surface, false);
     }
 
     fn app_id_changed(&mut self, _surface: ToplevelSurface) {

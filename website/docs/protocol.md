@@ -91,6 +91,7 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 
 | Method | Parameters | Result |
 | --- | --- | --- |
+| `pane.spawn` | Optional `tab` and absolute `cwd` | New shell pane ID |
 | `pane.run` | `argv`, absolute `cwd`, optional `label`, `resume` and `tab` | New pane ID and label |
 | `pane.dismiss` | Pane `id` | Clear the stored command when declining a restart |
 | `pane.send` | `id`, either `key` or `text` with optional `submit` | Queue input |
@@ -99,6 +100,9 @@ or Resize mode or wait for the drag or view transition to finish, then retry.
 | `pane.capture` | `id` | Screen text and cursor. Set `selection` to prefer selected text. |
 | `pane.wait` | `id` | Poll `done` and read `exit_code` on completion |
 | `pane.close` | `id` | Request closure |
+
+`pane.spawn` opens a shell in the active tab and inherits the focused pane's
+directory when available. It creates a tab if the session is empty.
 
 `pane.run` passes arguments directly to the executable. Set `tab` to a positive
 integer to [group panes](api.md#group-windows-by-tab) in an existing or new tab.
@@ -328,3 +332,32 @@ When `RATSPACE_COMPONENT_SNAPSHOTS=1`, bit 3 indicates a settings change. A `u16
 A replacement contains the cell rectangle (`x`, `y`, `width`, `height`) and pixel dimensions (all `u16`), then at most 6 MiB of premultiplied RGBA pixels.
 Runs of cells with the same style follow. The grid holds up to 262,144 cells. See the
 [codec](../../crates/ratspace-component/src/protocol.rs) for the wire format.
+
+## Remote workspaces
+
+These methods operate on the local session. A `target` is a machine and session name, for example `server:work`.
+
+| Method | Parameters | Result |
+| --- | --- | --- |
+| `workspace.browse` | `target` | Session generation, tabs and pane IDs, titles and kinds |
+| `workspace.import` | `target`, optional `tab` or `pane` and `generation` | Session name and imported tab and pane counts |
+| `workspace.imports` | None | Targets, transport, connection state, clipboard, forwards, followed tabs and remote-to-local pane IDs |
+| `workspace.reconnect` | `target` | Immediate retry for an offline import |
+| `workspace.disconnect` | `target` | Removed target |
+| `workspace.clipboard` | `enabled`, optional `target` | Update sharing on this host or one import |
+| `workspace.forward` | `target`, `port`, `local`, `stop` | Start or stop a loopback listener |
+
+Use the string IDs from `workspace.browse` and pass its `generation` to reject a selection if the remote session restarts. A tab number also works. Omit both selectors to follow the whole workspace.
+
+### Session stream
+
+See [Session architecture](session-architecture.md) for how the host schedules updates and how viewers reconnect.
+
+Send `session.stream` on the private socket to upgrade directly to binary frames. Use `ratspace-client` for the handshake, subscriptions and grid updates. This protocol is experimental.
+
+1. The host writes `RSPC`, a little-endian 16-bit version (1) and 32-bit capability flags. The client replies with the shared capabilities. Both ends require cell updates.
+2. Each packet starts with a kind (1 byte), pane ID (8 bytes), wire length and decoded length (4 bytes each). Integers are little-endian. Different lengths indicate an LZ4 block. Channel zero carries session control.
+3. Read the workspace description, then subscribe to visible pane IDs and set an image size limit. Apply each binary grid update before acknowledging its pane. The host keeps one update in flight per pane and coalesces changes while waiting.
+4. After reconnecting, check the session generation before reusing pane IDs. Discard old grids and subscribe again. Never replay pending input.
+
+The local graphical viewer keeps its separate shared-memory and DMA-BUF path.

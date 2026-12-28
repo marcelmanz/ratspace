@@ -195,7 +195,7 @@ impl State {
                 .terminal_renderer
                 .as_ref()
                 .context("missing renderer")?
-                .snapshot_name_renderer()?,
+                .overlay_renderer()?,
             workflow,
             suggested,
             expanding,

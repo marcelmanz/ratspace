@@ -3,6 +3,7 @@ use super::monitor::{BLUE, GREEN, Row, Snapshot};
 use ratspace_component::workspace::Scope;
 use rustc_hash::FxHashSet;
 use std::{collections::VecDeque, fs};
+
 #[derive(Clone, Copy)]
 pub(super) struct Owner<'a> {
     pub pane: &'a str,
@@ -117,6 +118,7 @@ pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>
     }
     Ok(rows)
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +137,7 @@ mod tests {
             1
         );
     }
+
     #[test]
     fn visible_app_excludes_sibling_jobs_and_hidden_windows() {
         let mut snapshot: Snapshot = serde_json::from_value(json!({

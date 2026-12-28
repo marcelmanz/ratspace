@@ -100,6 +100,14 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
 }
 .button:hover { color: #16120d; background: #ffda9d }
 .links a span { padding-left: 4px }
+.comparison-link {
+  display: inline-block;
+  margin-top: 14px;
+  font-size: 15px;
+  color: var(--dim);
+  text-decoration: underline;
+  text-underline-offset: .2em;
+}
 .pane {
   position: absolute;
   color: #d3dfea;
@@ -130,8 +138,9 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
 .powered a:hover { opacity: .8 }
 .ratatui-logo { filter: brightness(1.3) }
 .rust-logo { filter: invert(1) }
+main > section:not(.hero) { padding-block: clamp(48px, 6vw, 88px) }
 .workflows {
-  border-top: 1px solid var(--line); padding-block: clamp(38px, 5vw, 70px);
+  border-top: 1px solid var(--line);
   display: grid; grid-template-columns: 35% 61%; column-gap: 4%; row-gap: 22px;
 }
 .workflows > div { align-self: end }
@@ -141,6 +150,13 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
 .workflows figcaption { text-align: right; font-size: 15px; color: #a2ceff; margin-top: 6px }
 .workflows figcaption button { padding: 6px 0 }
 .more { width: fit-content; height: fit-content; color: #9dcafb; font-weight: 600; font-size: 16px }
+
+#first-look { max-width: 1000px }
+main#first-look { padding-block: 12px clamp(24px, 4vw, 56px) }
+#first-look iframe {
+  display: block; width: 100%; aspect-ratio: 16 / 9;
+  border: 1px solid var(--line); border-radius: 9px;
+}
 
 .workflow {
   position: relative; aspect-ratio: 5 / 4; container-type: inline-size;
@@ -167,7 +183,7 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
 .workflow .outcome, .workflow .builder b { font-size: .94em }
 .workflow .strip a:hover, .workflow .strip a:focus-visible { color: var(--gold); text-decoration: underline }
 .workflow .command { background: #0e1624 }
-.workflow .ticket {
+.ticket {
   display: flex; align-items: center; justify-content: center; gap: 1em;
   font: bold 1.28em/1.2 "Space Grotesk", sans-serif; color: #201935;
   background: linear-gradient(115deg, #c0b9ff, #f8d7ce); height: 100%;
@@ -187,7 +203,7 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
   border-radius: .35em; color: white; font-size: .82em; background: #33265c;
   transition: width .45s ease-out;
 }
-.workflow.fixed .shop .ticket span { width: 13ch }
+.workflow.fixed .shop .ticket span, .handoff .ticket span { width: 13ch }
 .workflow .shot .body { display: grid; gap: .55em; padding: .65em .8em }
 .workflow .shot .ticket { height: 5.4em; font-size: .97em; border-radius: .24em }
 .workflow .shot .body b { font-size: .9em }
@@ -216,7 +232,7 @@ h2 { font-size: clamp(36px, 3.9vw, 56px); margin-block: 21px }
   mask: radial-gradient(transparent 46%, black 47%);
 }
 noscript img { width: 100% }
-#sponsor { border-top: 1px solid var(--line); text-align: center; padding-block: clamp(40px, 5vw, 68px) }
+#sponsor { border-top: 1px solid var(--line); text-align: center }
 #sponsor img { vertical-align: -.1em }
 #sponsor > svg { color: #ff9fb2 }
 #sponsor .links { justify-content: center; flex-wrap: wrap; gap: 14px; margin-top: 24px }

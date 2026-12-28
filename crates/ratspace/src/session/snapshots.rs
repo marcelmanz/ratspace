@@ -38,6 +38,7 @@ pub(crate) fn list() -> Result<Vec<Name>> {
     names.sort_by(|a, b| a.as_str().cmp(b.as_str()));
     Ok(names)
 }
+
 pub(crate) fn suggest(names: &[Name]) -> Result<Name> {
     super::names::generate(|name| Ok(!names.contains(name)))
 }
@@ -64,6 +65,7 @@ pub(crate) fn read(file: &Path) -> Result<Workflow> {
 pub(crate) fn load(name: &Name) -> Result<Workflow> {
     read(&path(name)?)
 }
+
 pub(crate) fn remove(name: &Name) -> Result<()> {
     Ok(fs::remove_file(path(name)?)?)
 }
@@ -96,6 +98,7 @@ pub(crate) fn write(file: &Path, workflow: &Workflow) -> Result<()> {
         .context("Cannot save snapshot. Choose an unused name")?;
     Ok(())
 }
+
 pub(crate) fn save(name: &Name, workflow: &Workflow) -> Result<()> {
     write(&path(name)?, workflow)
 }

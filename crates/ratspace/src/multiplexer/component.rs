@@ -32,6 +32,7 @@ pub(super) struct Component {
     inbox: Inbox,
     output: Receiver<protocol::Update>,
     pub frame: Option<Buffer>,
+    pub revision: u64,
     pub image: Option<protocol::Image>,
     pub statuses: Statuses,
     pub size: (u16, u16),
@@ -118,6 +119,7 @@ impl Component {
             inbox: inbox.clone(),
             output,
             frame: None,
+            revision: 0,
             image: None,
             statuses: Statuses::default(),
             size: (1, 1),
@@ -261,6 +263,7 @@ impl Component {
                         return OutputPoll::Closed;
                     }
                     if visible_size {
+                        self.revision = self.revision.wrapping_add(1);
                         output = OutputPoll::Redraw;
                     }
                 }
