@@ -1,4 +1,5 @@
 pub(crate) mod buffer;
+pub(crate) mod copy;
 
 pub mod input;
 pub(crate) mod links;
@@ -8,7 +9,7 @@ pub(crate) mod status;
 pub(crate) mod vi;
 
 use anyhow::{Context, Result};
-use fux_vt::{Parser, Screen, Sink, Size, keys::encode::KeyMode};
+use fux_vt::{Event, Parser, Screen, Sink, Size, keys::encode::KeyMode};
 
 /// Emulates the VT screen used by the shell running in Ratspace.
 pub struct Terminal {
@@ -18,6 +19,7 @@ pub struct Terminal {
     pub(crate) selection: Option<selection::Selection>,
     scroll_offset: usize,
     vi: Option<Box<vi::Vi>>,
+    copied: Option<copy::Copied>,
 }
 
 impl Terminal {
@@ -29,6 +31,7 @@ impl Terminal {
         let options = fux_vt::Options::default()
             .with(fux_vt::Feature::Reflow)
             .with(fux_vt::Feature::Hyperlinks)
+            .with(fux_vt::Feature::Events)
             // Let applications negotiate modified keys with the per-pane encoder.
             .with(fux_vt::Feature::KittyKeyboard);
         let emulator = Parser::with_options(size, 8 * 1024 * 1024, options)
@@ -40,6 +43,7 @@ impl Terminal {
             selection: None,
             scroll_offset: 0,
             vi: None,
+            copied: None,
         })
     }
 
@@ -81,6 +85,9 @@ impl Terminal {
             remaining = &remaining[end..];
         }
         self.emulator.process_all(remaining, &mut sink);
+        if sink.copied.is_some() {
+            self.copied = sink.copied;
+        }
         if self.screen().full_refresh_since(mark) && self.scroll_offset() == 0 {
             self.selection = None;
         }
@@ -104,6 +111,10 @@ impl Terminal {
             vi.output(screen, self.scroll_offset, lost as usize);
         }
         Ok(sink.replies)
+    }
+
+    pub(crate) fn take_copied(&mut self) -> Option<copy::Copied> {
+        self.copied.take()
     }
 
     /// Resizes the VT screen and returns an optional in-band resize report.
@@ -133,10 +144,20 @@ impl Terminal {
 #[derive(Default)]
 struct ReplySink {
     replies: Vec<u8>,
+    copied: Option<copy::Copied>,
 }
 
 impl Sink for ReplySink {
     fn reply(&mut self, bytes: &[u8]) {
         self.replies.extend_from_slice(bytes);
+    }
+
+    fn event(&mut self, event: Event<'_>) {
+        let Event::Clipboard { selection, data } = event else {
+            return;
+        };
+        if let Some(copied) = copy::decode(selection, data) {
+            self.copied = Some(copied);
+        }
     }
 }

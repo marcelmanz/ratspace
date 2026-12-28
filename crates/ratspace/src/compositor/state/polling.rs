@@ -2,7 +2,8 @@
 use super::State;
 use crate::{
     multiplexer::{Multiplexer, Pane},
-    terminal::pty::OutputPoll,
+    notifications::appearance::Kind,
+    terminal::{copy::Copied, pty::OutputPoll},
 };
 use anyhow::{Context, Result};
 use crossterm::event::{KeyEvent, KeyEventKind};
@@ -172,10 +173,21 @@ impl State {
                         let marker = |pane: &Pane| pane.statuses().indicator().map(|r| r.state);
                         let before = if watch_tab { marker(pane) } else { None };
                         pane.process_output(&bytes)?;
+                        let copied = pane.take_copied();
                         changed |= visible || (watch_tab && before != marker(pane));
                         if pane.statuses().changed() {
                             self.publish_status(pane_id);
                             changed |= self.space.visible;
+                        }
+                        match copied {
+                            Some(Copied::Text(text)) => self.offer_text(text.into()),
+                            Some(Copied::TooLarge) => self.notify(
+                                Kind::Warning,
+                                "Copy too large",
+                                "The clipboard was not changed.",
+                                Some(pane_id),
+                            ),
+                            None => {}
                         }
                         if poll_start.elapsed() >= OUTPUT_BUDGET {
                             more = true;
