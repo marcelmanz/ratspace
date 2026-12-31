@@ -80,3 +80,4 @@ zbus = "5.19"
 
 [dev-dependencies]
 wayland-protocols = { version = "0.32", features = ["client"] }
+x11rb = "0.13"

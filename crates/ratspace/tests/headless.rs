@@ -41,6 +41,9 @@ impl Workspace {
             .env("XDG_CONFIG_DIRS", home.path())
             .env("SHELL", "/bin/sh")
             .env("XDG_SESSION_TYPE", "tty")
+            .env_remove("XKB_DEFAULT_LAYOUT")
+            .env_remove("XKB_DEFAULT_OPTIONS")
+            .env_remove("XKB_DEFAULT_VARIANT")
             .env_remove("XDG_RUNTIME_DIR")
             .env_remove("DISPLAY")
             .env_remove("DBUS_SESSION_BUS_ADDRESS")
@@ -109,6 +112,41 @@ fn until(mut ready: impl FnMut() -> bool) {
         assert!(Instant::now() < end, "timed out waiting for workspace");
         thread::sleep(Duration::from_millis(10));
     }
+}
+
+#[test]
+fn standalone_host_advertises_a_working_x11_display_when_available() {
+    if !Command::new("xwayland-satellite")
+        .arg("--test-listenfd-support")
+        .status()
+        .is_ok_and(|status| status.success())
+    {
+        return;
+    }
+    let mut host = Workspace::start();
+    let wl = Path::new(host.ready["wayland_display"].as_str().unwrap());
+    let nonce = wl
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .strip_prefix("wl-")
+        .unwrap();
+    let display = fs::read_to_string(wl.with_file_name(format!("x11-{nonce}"))).unwrap();
+    let number: u32 = display.trim().strip_prefix(':').unwrap().parse().unwrap();
+    let mut client = UnixStream::connect(format!("/tmp/.X11-unix/X{number}")).unwrap();
+    client
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    use std::io::{Read, Write};
+    client
+        .write_all(b"l\x00\x0b\x00\x00\x00\x00\x00\x00\x00\x00\x00")
+        .unwrap();
+    let mut status = [0];
+    client.read_exact(&mut status).unwrap();
+    assert_eq!(status, [1]);
+    drop(client);
+    host.shutdown();
 }
 
 #[test]
@@ -325,6 +363,41 @@ fn reload_changes_the_keyboard_layout_sent_to_apps() {
             xkb::State::new(&keymap).key_get_utf8(key),
             expected,
             "{layout}"
+        );
+    }
+}
+
+#[test]
+fn reload_changes_keyboard_options_sent_to_apps() {
+    use smithay::input::keyboard::xkb;
+
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let host = Workspace::start();
+    let config = host.home.path().join("ratspace");
+    fs::create_dir_all(&config).unwrap();
+    for (options, expected) in [
+        ("caps:escape", xkb::Keysym::Escape),
+        ("", xkb::Keysym::Caps_Lock),
+    ] {
+        fs::write(
+            config.join("ratspace.toml"),
+            format!("[keyboard]\noptions = \"{options}\"\n"),
+        )
+        .unwrap();
+        host.cli(&["reload"]);
+        let socket = UnixStream::connect(host.ready["wayland_display"].as_str().unwrap()).unwrap();
+        let keymap = xkb::Keymap::new_from_string(
+            &context,
+            client::keymap(socket).trim_end_matches('\0').to_owned(),
+            xkb::KEYMAP_FORMAT_TEXT_V1,
+            xkb::KEYMAP_COMPILE_NO_FLAGS,
+        )
+        .unwrap();
+        let key = keymap.key_by_name("CAPS").unwrap();
+        assert_eq!(
+            xkb::State::new(&keymap).key_get_one_sym(key),
+            expected,
+            "{options}"
         );
     }
 }

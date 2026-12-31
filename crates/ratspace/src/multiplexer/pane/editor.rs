@@ -69,7 +69,7 @@ impl Pane {
         let (cols, rows) = self.size();
         self.editor = Some(Box::new(Editor {
             terminal: Terminal::new(cols, rows)?,
-            pty: PtySession::new(cols, rows, host, &id.external(), Some(&spec))?,
+            pty: PtySession::new(cols, rows, host, id, Some(&spec))?,
             _directory: directory,
         }));
         Ok(())

@@ -1,4 +1,5 @@
 //! Synchronize keys and locks across focus changes in a nested window.
+mod selection;
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use super::State;
@@ -43,6 +44,8 @@ impl State {
                 }
             }
         } else {
+            self.pending_hover = None;
+            self.compose.reset();
             if self.selecting.take().is_some() {
                 self.space.pointer_to_app.remove(&0x110);
             }
@@ -182,6 +185,7 @@ impl HostLocks {
 
 #[derive(Default)]
 struct Locks {
+    selection: selection::Selection,
     keyboard: Option<(u32, wl_keyboard::WlKeyboard)>,
     // Keep rapid leave/enter pairs in the same order as winit's focus events.
     enters: VecDeque<Vec<u8>>,
@@ -208,6 +212,13 @@ impl Dispatch<wl_registry::WlRegistry, ()> for Locks {
             } if interface == "wl_seat" && version >= 3 => {
                 registry.bind::<wl_seat::WlSeat, _, _>(name, 3, qh, name);
             }
+            wl_registry::Event::Global {
+                name,
+                interface,
+                version,
+            } if interface == "wl_data_device_manager" && version >= 2 => {
+                this.selection.manager = Some(registry.bind(name, 2, qh, ()));
+            }
             wl_registry::Event::GlobalRemove { name } => this.remove_keyboard(name),
             _ => {}
         }
@@ -230,6 +241,9 @@ impl Dispatch<wl_seat::WlSeat, u32> for Locks {
             if !caps.contains(wl_seat::Capability::Keyboard) {
                 this.remove_keyboard(*name);
             } else if this.keyboard.is_none() {
+                if let Some(manager) = &this.selection.manager {
+                    this.selection.device = Some(manager.get_data_device(seat, qh, ()));
+                }
                 this.keyboard = Some((*name, seat.get_keyboard(qh, ())));
             }
         }
@@ -240,6 +254,10 @@ impl Locks {
     fn remove_keyboard(&mut self, name: u32) {
         if let Some((_, keyboard)) = self.keyboard.take_if(|(id, _)| *id == name) {
             keyboard.release();
+            self.selection.clear();
+            if let Some(device) = self.selection.device.take() {
+                device.release();
+            }
             self.enters.clear();
             self.presses.clear();
             self.caps = None;

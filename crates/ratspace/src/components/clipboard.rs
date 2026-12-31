@@ -9,11 +9,14 @@ use serde_json::json;
 struct Entry {
     id: String,
     text: String,
+    #[serde(skip)]
+    searchable: String,
 }
 
 #[derive(Default)]
 struct Clipboard {
     entries: Vec<Entry>,
+    matches: Vec<usize>,
     query: String,
     selected: usize,
     offset: usize,
@@ -34,14 +37,7 @@ fn missing_from_history(id: &str) -> bool {
 }
 
 pub(super) fn run() -> anyhow::Result<()> {
-    let mut entries = load_entries()?;
-    for entry in &mut entries {
-        entry.text = one_line(&entry.text);
-    }
-    ratspace_component::run(Clipboard {
-        entries,
-        ..Default::default()
-    })?;
+    ratspace_component::run(Clipboard::new(load_entries()?))?;
     Ok(())
 }
 
@@ -51,13 +47,30 @@ fn one_line(text: &str) -> String {
 }
 
 impl Clipboard {
+    fn new(mut entries: Vec<Entry>) -> Self {
+        for entry in &mut entries {
+            entry.text = one_line(&entry.text);
+            entry.searchable = entry.text.to_lowercase();
+        }
+        Self {
+            matches: (0..entries.len()).collect(),
+            entries,
+            ..Default::default()
+        }
+    }
+
+    fn refilter(&mut self) {
+        let words: Vec<_> = self.query.split_whitespace().collect();
+        self.matches.clear();
+        for (index, entry) in self.entries.iter().enumerate() {
+            if words.iter().all(|word| entry.searchable.contains(*word)) {
+                self.matches.push(index);
+            }
+        }
+    }
+
     fn choices(&self) -> impl Iterator<Item = &Entry> {
-        self.entries.iter().filter(|entry| {
-            let text = entry.text.to_lowercase();
-            self.query
-                .split_whitespace()
-                .all(|word| text.contains(word))
-        })
+        self.matches.iter().map(|&index| &self.entries[index])
     }
 
     fn choose(&mut self) {
@@ -84,7 +97,8 @@ impl Clipboard {
 
     fn remove(&mut self, id: &str) {
         self.entries.retain(|entry| entry.id != id);
-        let count = self.choices().count();
+        self.refilter();
+        let count = self.matches.len();
         self.selected = self.selected.min(count.saturating_sub(1));
         self.offset = self.offset.min(count.saturating_sub(self.visible));
     }
@@ -128,7 +142,7 @@ impl Component for Clipboard {
 
         self.render_entries(list, buf);
 
-        if self.choices().next().is_none() {
+        if self.matches.is_empty() {
             let message = if self.entries.is_empty() {
                 " Nothing copied yet"
             } else {
@@ -155,7 +169,7 @@ impl Component for Clipboard {
                 _ => {}
             }
         }
-        let last = self.choices().count().saturating_sub(1);
+        let last = self.matches.len().saturating_sub(1);
         self.error = None;
         match event {
             Event::Key(key) => match key.code {
@@ -166,10 +180,12 @@ impl Component for Clipboard {
                 KeyCode::Delete => self.delete(),
                 KeyCode::Backspace => {
                     self.query.pop();
+                    self.refilter();
                     self.selected = 0;
                 }
                 KeyCode::Char(c) if self.query.len() < 96 => {
                     self.query.extend(c.to_lowercase());
+                    self.refilter();
                     self.selected = 0;
                 }
                 _ => return false,
@@ -197,15 +213,15 @@ mod tests {
     use super::*;
 
     fn menu<const N: usize>(texts: [&str; N]) -> Clipboard {
-        Clipboard {
-            entries: texts
+        Clipboard::new(
+            texts
                 .map(|text| Entry {
                     id: text.into(),
                     text: text.into(),
+                    searchable: String::new(),
                 })
                 .into(),
-            ..Default::default()
-        }
+        )
     }
 
     fn press(menu: &mut Clipboard, code: KeyCode) {

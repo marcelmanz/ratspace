@@ -36,6 +36,7 @@ impl WinitOutput {
     ) -> Result<Self> {
         let (mut backend, winit_events) = winit::init::<GlesRenderer>()
             .map_err(|error| anyhow!("initialize nested Winit output: {error:?}"))?;
+        backend.window().set_title("Ratspace");
         let _ = backend.renderer().bind_wl_display(state.display_handle());
         state.update_shm_formats(backend.renderer().shm_formats());
         let size = backend.window_size();

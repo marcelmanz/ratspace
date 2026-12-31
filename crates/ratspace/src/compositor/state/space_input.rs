@@ -83,11 +83,12 @@ impl State {
                 }
                 if event.state() == ButtonState::Released {
                     let ends_drag = match &self.space.drag {
-                        Some(super::space::Drag::Pan { button }) => *button == event.button_code(),
                         Some(
-                            super::space::Drag::Item { .. }
-                            | super::space::Drag::Resize { .. }
-                            | super::space::Drag::Snapshot { .. },
+                            super::space::Drag::Pan { button }
+                            | super::space::Drag::Resize { button, .. },
+                        ) => *button == event.button_code(),
+                        Some(
+                            super::space::Drag::Item { .. } | super::space::Drag::Snapshot { .. },
                         ) => event.button() == Some(MouseButton::Left),
                         None => false,
                     };
@@ -128,7 +129,7 @@ impl State {
                     }
                     return None;
                 }
-                if self.space.transition.is_some() || camera_locked {
+                if self.space.transition.is_some() || self.space.drag.is_some() {
                     return None;
                 }
                 if event.button() == Some(MouseButton::Middle) {
@@ -138,7 +139,9 @@ impl State {
                     });
                     return None;
                 }
-                if event.button() != Some(MouseButton::Left) {
+                let right_resize =
+                    event.button() == Some(MouseButton::Right) && self.drag_leader_down();
+                if event.button() != Some(MouseButton::Left) && !right_resize {
                     if matches!(self.space.focus, Some(super::space::Target::App(_))) {
                         self.send_pointer_motion(location.into(), time);
                         self.send_pointer_button(event.button_code(), event.state(), time);
@@ -147,13 +150,16 @@ impl State {
                     return None;
                 }
                 let world = self.space_point(location);
-                self.cancel_space_camera();
                 let target = self.space.at(
                     world.0,
                     world.1,
                     &self.window_panes,
                     &self.terminal_visible_panes,
                 );
+                if right_resize && target.is_none() {
+                    return None;
+                }
+                self.cancel_space_camera();
                 if let Some(target) = target {
                     self.raise_space_pane(&target);
                     self.space.last_blank_click = None;
@@ -163,24 +169,28 @@ impl State {
                         });
                     self.space.selected = Some(target.clone());
                     self.space_focus(Some(target.clone()));
-                    let corner = self.space_resize_hit(&target, world);
+                    let resize = right_resize || self.space_resize_hit(&target, world).is_some();
                     if let super::space::Target::Terminal(id) = &target {
                         self.space.terminal_entrances.remove(id);
                     }
-                    if let Some((width, height)) = corner.and_then(|_| {
-                        self.space
+                    if resize
+                        && let Some((width, height)) = self
+                            .space
                             .item(&target)
                             .map(|item| (item.width, item.height))
-                    }) {
+                    {
                         // Keep the camera and cell dimensions fixed under the grab.
+                        self.space.handle = None;
                         self.space.pending_zoom = 0.0;
                         self.space.wheel_zoom_remainder = 0.0;
                         self.space.drag = Some(super::space::Drag::Resize {
+                            button: event.button_code(),
                             target,
                             start: world,
                             original: (width, height),
                         });
                     } else if is_header || self.drag_leader_down() {
+                        self.space.handle = None;
                         self.space.drag = Some(super::space::Drag::Item {
                             target,
                             changed: false,
@@ -350,6 +360,7 @@ impl State {
     fn space_motion(&mut self, location: (f64, f64), time: u32) {
         let old = self.pointer_location.unwrap_or(location);
         self.set_pointer_location(location);
+        self.update_hover_focus();
         if self.space.snapshots.is_some() {
             self.snapshot_motion(location);
             return;
@@ -403,6 +414,7 @@ impl State {
                     }
                 }
                 super::space::Drag::Resize {
+                    button,
                     target,
                     start,
                     original,
@@ -417,6 +429,7 @@ impl State {
                         height.round().max(4.0) as u16,
                     );
                     super::space::Drag::Resize {
+                        button,
                         target,
                         start,
                         original,

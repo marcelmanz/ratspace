@@ -28,7 +28,7 @@ use smithay::{
 use std::{cell::RefCell, os::fd::OwnedFd, rc::Rc, sync::Arc};
 use transfer::{Destination, Input, Worker};
 
-const TEXT_TYPES: &[&str] = &[
+pub(super) const TEXT_TYPES: &[&str] = &[
     "text/plain;charset=utf-8",
     "text/plain",
     "UTF8_STRING",
@@ -58,7 +58,7 @@ pub(crate) enum Offer {
 
 enum Message {
     Copied(u64),
-    Share(u64, String),
+    Share(u64, Arc<str>),
     Paste(PaneId, String),
     NotSaved(String),
 }
@@ -101,16 +101,17 @@ impl Clipboard {
                 channel::Event::Msg(Message::Share(generation, text))
                     if state.clipboard.generation == generation =>
                 {
-                    state.publish_clipboard(text.into())
+                    state.publish_clipboard(text)
                 }
                 channel::Event::Msg(Message::Copied(generation))
                     if state.clipboard.generation == generation =>
                 {
-                    if !state.viewing_session() && state.sharing_clipboard() {
-                        state.read_client(Destination::Share(generation));
-                    }
+                    let share = (!state.viewing_session() && state.sharing_clipboard())
+                        .then_some(generation);
                     let export = state.exports_copies();
-                    state.read_client(Destination::Capture { export });
+                    if export || share.is_some() || state.clipboard.history.is_some() {
+                        state.read_client(Destination::Capture { export, share });
+                    }
                 }
                 _ => {}
             })
@@ -209,15 +210,27 @@ impl State {
         }
     }
 
+    pub(super) fn offer_host_selection(&mut self, png: bool, text: bool) {
+        if self.clipboard.viewer && self.clipboard.host_focused && (png || text) {
+            let mut types = Vec::new();
+            if png {
+                types.push("image/png".into());
+            }
+            if text {
+                types.extend(TEXT_TYPES.iter().map(|ty| ty.to_string()));
+            }
+            self.set_offer(Offer::Host, types);
+        }
+    }
+
     fn offer(&mut self, offer: Offer) {
+        self.set_offer(offer, TEXT_TYPES.iter().map(|ty| ty.to_string()).collect());
+    }
+
+    fn set_offer(&mut self, offer: Offer, types: Vec<String>) {
         self.clipboard.generation = self.clipboard.generation.wrapping_add(1);
         self.clipboard.client_type = None;
-        set_data_device_selection(
-            &self.display_handle,
-            &self.seat,
-            TEXT_TYPES.iter().map(|ty| ty.to_string()).collect(),
-            offer,
-        );
+        set_data_device_selection(&self.display_handle, &self.seat, types, offer);
     }
 
     pub(super) fn accept_clipboard(&mut self, text: String) {
@@ -233,9 +246,13 @@ impl State {
 
     pub(super) fn offer_text(&mut self, text: Arc<str>) {
         let export = self.exports_copies();
-        self.clipboard
-            .worker
-            .transfer(Input::Text(text.clone()), Destination::Capture { export });
+        self.clipboard.worker.transfer(
+            Input::Text(text.clone()),
+            Destination::Capture {
+                export,
+                share: None,
+            },
+        );
         self.offer(Offer::Text(text));
     }
 
@@ -362,7 +379,7 @@ impl SelectionHandler for State {
     fn send_selection(
         &mut self,
         target: SelectionTarget,
-        _: String,
+        mime: String,
         fd: OwnedFd,
         _: Seat<Self>,
         offer: &Offer,
@@ -371,7 +388,13 @@ impl SelectionHandler for State {
             return;
         }
         let input = match offer {
-            Offer::Host if !self.viewing_session() && self.clipboard.host_focused => Input::Host,
+            Offer::Host if !self.viewing_session() && self.clipboard.host_focused => {
+                if mime == "image/png" {
+                    self.request_host_png(fd);
+                    return;
+                }
+                Input::Host
+            }
             Offer::Host => return,
             Offer::Text(text) => Input::Text(text.clone()),
         };

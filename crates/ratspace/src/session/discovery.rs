@@ -178,15 +178,31 @@ mod tests {
 
     #[test]
     fn install_checks_the_transfer_and_the_executable_and_never_overwrites() {
+        use std::os::unix::fs::PermissionsExt;
+
         let home = tempfile::tempdir().unwrap();
-        // Keep a system-wide Ratspace installation out of this fake SSH host.
-        for tool in ["sh", "mkdir", "mktemp", "rm", "cat", "wc", "chmod", "ln"] {
-            std::os::unix::fs::symlink(format!("/bin/{tool}"), home.path().join(tool)).unwrap();
+        let path = std::env::var_os("PATH").expect("test requires PATH");
+        let resolve = |tool: &str| {
+            std::env::split_paths(&path)
+                .map(|dir| dir.join(tool))
+                .find(|file| {
+                    file.metadata()
+                        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+                })
+                .map(|file| std::path::absolute(file).unwrap())
+                .unwrap_or_else(|| panic!("missing test tool on PATH: {tool}"))
+        };
+        // Isolate the fake host without assuming a particular filesystem layout.
+        // Preserve the tool name for multicall executables such as coreutils.
+        let sh_path = resolve("sh");
+        std::os::unix::fs::symlink(&sh_path, home.path().join("sh")).unwrap();
+        for tool in ["mkdir", "mktemp", "rm", "cat", "wc", "chmod", "ln"] {
+            std::os::unix::fs::symlink(resolve(tool), home.path().join(tool)).unwrap();
         }
         let file = home.path().join("upload");
         let target = home.path().join(".local/bin/ratspace");
         let shell = |command: &str| {
-            let mut sh = Command::new("/bin/sh");
+            let mut sh = Command::new(&sh_path);
             sh.env_clear()
                 .env("HOME", home.path())
                 .env("PATH", home.path())
@@ -207,14 +223,18 @@ mod tests {
                 .status
                 .success()
         };
-        let binary = b"#!/bin/sh\nif [ \"$*\" = '--json session list' ]; then echo '[{\"name\":\"work\"}]'; fi\n";
+        let script = |body: &str| format!("#!{}\n{body}\n", sh_path.display()).into_bytes();
+        let binary =
+            script(r#"if [ "$*" = '--json session list' ]; then echo '[{"name":"work"}]'; fi"#);
+        let invalid = script("exit 1");
+        let replacement = script("exit 0");
         assert!(probe().is_none());
-        assert!(!upload(binary, binary.len() + 1));
-        assert!(!upload(b"#!/bin/false\n", 13));
+        assert!(!upload(&binary, binary.len() + 1));
+        assert!(!upload(&invalid, invalid.len()));
         assert!(!target.exists());
-        assert!(upload(binary, binary.len()));
+        assert!(upload(&binary, binary.len()));
         assert_eq!(probe(), Some(json!(["work"])));
-        assert!(!upload(b"#!/bin/true\n", 12));
+        assert!(!upload(&replacement, replacement.len()));
         assert_eq!(fs::read(target).unwrap(), binary);
         assert_eq!(
             fs::read_dir(home.path().join(".local/bin"))

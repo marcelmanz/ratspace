@@ -149,6 +149,27 @@ fn handles((left, top, w, h): (f64, f64, u16, u16)) -> [Point; 4] {
     [(l - 1, cy), (r, cy), (cx, t - 1), (cx, b)]
 }
 
+/// Place a wire-launched picker on the drop side with a gap so its connector renders.
+fn wire_picker_position(
+    (left, top, sw, sh): (f64, f64, u16, u16),
+    (x, y): (f64, f64),
+    (w, h): (u16, u16),
+) -> (f64, f64) {
+    let (sx, sy) = (left.floor(), top.floor());
+    let (sw, sh) = (f64::from(sw), f64::from(sh));
+    let (w, h) = (f64::from(w), f64::from(h));
+    let (px, py) = if x >= sx + sw {
+        (x.max(sx + sw + 2.0), y - h / 2.0)
+    } else if x < sx {
+        ((x - w).min(sx - w - 2.0), y - h / 2.0)
+    } else if y >= sy + sh {
+        (x - w / 2.0, y.max(sy + sh + 2.0))
+    } else {
+        (x - w / 2.0, (y - h).min(sy - h - 2.0))
+    };
+    (px.round(), py.round())
+}
+
 impl State {
     fn link_handle(&self, x: f64, y: f64) -> Option<Handle> {
         let mut nearest = None;
@@ -259,6 +280,16 @@ impl State {
             } else if left && let Some(dest) = self.link_destination(wire, x, y) {
                 self.drop_wire(wire, dest.pane);
             } else if left
+                && !pressed
+                && wire.original.is_none()
+                && self
+                    .space
+                    .at(x, y, &self.window_panes, &self.terminal_visible_panes)
+                    .is_none()
+                && self.can_launch_wire_picker(wire.from.pane)
+            {
+                self.launch_wire_picker(wire.from.pane, (x, y));
+            } else if left
                 && pressed
                 && let Some(old) = wire.picked_link()
                 && self
@@ -293,6 +324,93 @@ impl State {
         self.space.wire = Some(Wire::start(hover, location));
         self.queue_terminal_redraw();
         true
+    }
+
+    fn can_launch_wire_picker(&self, source: PaneId) -> bool {
+        let Some(mux) = &self.multiplexer else {
+            return false;
+        };
+        let Some(origin) = mux.pane(source) else {
+            return false;
+        };
+        if !origin.is_open()
+            || self.closing_panes.contains(&source)
+            || origin.is_dialog()
+            || origin.remote().is_some()
+            || origin.component_name().is_some()
+        {
+            return false;
+        }
+        !mux.panes().any(|(id, other)| {
+            other.is_open()
+                && !self.closing_panes.contains(&id)
+                && other.component_name().is_some()
+                && (other.sources.contains(&source)
+                    || other.destination.is_some_and(|d| d.pane == source)
+                    || origin.sources.contains(&id)
+                    || origin.destination.is_some_and(|d| d.pane == id))
+        })
+    }
+
+    fn launch_wire_picker(&mut self, source: PaneId, drop: (f64, f64)) {
+        let source_bounds = self
+            .space
+            .item(&Target::Terminal(source))
+            .map(|item| self.space.geometry(item));
+        let launch = crate::components::Launch {
+            name: "picker",
+            confirm: false,
+            scope: Default::default(),
+            file: None,
+            position: None,
+        };
+        let result = match self.open_component_for_pane(launch, source) {
+            Ok(result) => result,
+            Err(error) => {
+                self.notify(
+                    Kind::Warning,
+                    "Could not open Components",
+                    error.message,
+                    None,
+                );
+                return;
+            }
+        };
+        let Some(id) = result["id"]
+            .as_str()
+            .and_then(|s| s.strip_prefix("pane-"))
+            .and_then(|n| n.parse().ok())
+            .and_then(PaneId::from_external)
+        else {
+            return;
+        };
+        if let Some(bounds) = source_bounds
+            && let Some((px, py, w, h)) = self
+                .space
+                .items
+                .iter_mut()
+                .find(|item| item.target == Target::Terminal(id))
+                .map(|item| {
+                    let (px, py) = wire_picker_position(bounds, drop, (item.width, item.height));
+                    item.x = px;
+                    item.y = py;
+                    item.moved = true;
+                    (px, py, item.width, item.height)
+                })
+        {
+            let (cols, rows) = self.terminal_size();
+            let in_view = px >= self.space.x.floor()
+                && py >= self.space.y.floor()
+                && px + f64::from(w) <= self.space.x.floor() + f64::from(cols)
+                && py + f64::from(h) <= self.space.y.floor() + f64::from(rows);
+            if !in_view {
+                self.follow_space_pane();
+            }
+        }
+        self.schedule_save();
+        if let Err(error) = self.update_space_placements(true) {
+            self.stop_with_error(error.context("open wire components picker"));
+        }
     }
 
     fn drop_wire(&mut self, wire: Wire, dest: PaneId) {
@@ -430,5 +548,28 @@ mod tests {
             handles((-3.5, -1.2, 4, 3)),
             [(-5, -1), (0, -1), (-3, -3), (-3, 1)]
         );
+    }
+
+    #[test]
+    fn wire_picker_position_stays_clear_of_source_on_every_side() {
+        let source = (-10.4, 5.7, 20, 10); // floor => (-11, 5) .. (9, 15)
+        let size = (16, 8);
+        assert_eq!(
+            wire_picker_position(source, (10.0, 10.0), size),
+            (11.0, 6.0)
+        );
+        assert_eq!(
+            wire_picker_position(source, (14.0, 10.0), size),
+            (14.0, 6.0)
+        );
+        assert_eq!(
+            wire_picker_position(source, (-12.0, 10.0), size),
+            (-29.0, 6.0)
+        );
+        assert_eq!(
+            wire_picker_position(source, (0.0, 16.0), size),
+            (-8.0, 17.0)
+        );
+        assert_eq!(wire_picker_position(source, (0.0, 4.0), size), (-8.0, -5.0));
     }
 }

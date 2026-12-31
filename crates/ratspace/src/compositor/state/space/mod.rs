@@ -139,6 +139,7 @@ pub(in crate::compositor) enum Drag {
         changed: bool,
     },
     Resize {
+        button: u32,
         target: Target,
         start: (f64, f64),
         original: (u16, u16),
@@ -561,6 +562,7 @@ impl State {
     }
 
     pub(super) fn space_focus(&mut self, target: Option<Target>) {
+        self.pending_hover = None;
         self.shell_key_repeat = None;
         self.space.focus = target.clone();
         match target {

@@ -3,8 +3,7 @@ use crate::config::ClipboardConfig;
 use anyhow::{Context, bail};
 use rusqlite::{Connection, OptionalExtension, Result, TransactionBehavior, params};
 use std::{
-    fs::{self, DirBuilder, OpenOptions, Permissions},
-    io::{self, ErrorKind},
+    fs::{DirBuilder, OpenOptions, Permissions},
     os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -84,12 +83,6 @@ impl History {
     }
 
     pub(crate) fn open_shared(config: &ClipboardConfig) -> anyhow::Result<SharedHistory> {
-        if !config.persist
-            && let Some(path) = Self::database_path(true)
-            && let Err(error) = delete_database(&path)
-        {
-            eprintln!("ratspace: cannot delete {}: {error}", path.display());
-        }
         let path = Self::database_path(config.persist);
         let history = Self::open(path.as_deref(), config.history_entries)?;
         Ok(Arc::new(Mutex::new(history)))
@@ -220,16 +213,6 @@ impl History {
     }
 }
 
-fn delete_database(path: &Path) -> io::Result<()> {
-    for file in [path.with_extension("db-journal"), path.to_owned()] {
-        match fs::remove_file(file) {
-            Err(error) if error.kind() != ErrorKind::NotFound => return Err(error),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 fn schema_version(database: &Connection) -> Result<i64> {
     database.pragma_query_value(None, "user_version", |row| row.get(0))
 }
@@ -264,7 +247,7 @@ fn delete_oldest(database: &Connection, max_entries: i64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::thread;
+    use std::{fs, thread};
 
     fn history_of(max_entries: usize, texts: &[&str]) -> History {
         let mut history = History::in_memory(max_entries).unwrap();

@@ -41,6 +41,7 @@ pub(in crate::compositor) struct Viewer {
     socket: Rc<UnixStream>,
     handle: LoopHandle<'static, State>,
     pending: VecDeque<Request>,
+    pub(in crate::compositor::state) clipboard_offers: bool,
     closing: bool,
     switching: bool,
     previous: Option<Arc<ReturnPoint>>,
@@ -71,6 +72,7 @@ impl Viewer {
             socket: Rc::new(socket),
             handle: handle.clone(),
             pending: VecDeque::new(),
+            clipboard_offers: false,
             closing: false,
             switching: false,
             previous: None,
@@ -156,6 +158,7 @@ impl Viewer {
             scale,
             tty,
             render_node,
+            clipboard_offers: !tty && !self.clipboard_offers,
             refresh_mhz: mode.map_or(0, |mode| mode.refresh.max(0) as u32),
         })?;
         Ok(())
@@ -258,6 +261,17 @@ impl State {
                     None => CursorImageStatus::Hidden,
                 };
                 self.request_redraw();
+            }
+            Reply::ClipboardOffers => {
+                viewer.clipboard_offers = true;
+                self.sync_host_selection(true);
+            }
+            Reply::ReadHostPng => {
+                if self.host_clipboard_focus() == Some(true)
+                    && let Some(host) = &mut self.host_locks
+                {
+                    host.send_png(fd.context("missing clipboard pipe")?);
+                }
             }
             Reply::ReadClipboard | Reply::WriteClipboard => self.transfer_viewer_clipboard(
                 fd.context("missing clipboard stream")?,

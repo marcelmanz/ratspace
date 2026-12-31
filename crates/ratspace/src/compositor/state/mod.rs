@@ -52,11 +52,13 @@ pub(crate) mod cast;
 mod checkpoint;
 mod clipboard;
 mod close;
+mod compose;
 mod floating_exit;
 mod focus;
 mod fullscreen;
 mod handlers;
 mod host_keyboard;
+mod hover_focus;
 mod layer_shell;
 mod meteor;
 mod notifications;
@@ -78,6 +80,7 @@ mod touchpad;
 pub(in crate::compositor) mod view;
 mod windows;
 mod xdg_shell;
+mod xwayland;
 
 use self::handlers::ClientState;
 pub(crate) use self::windows::PaneWindowRenderElement;
@@ -153,6 +156,7 @@ pub(crate) struct State {
     api: api::WorkspaceApi,
     inbox: crate::notifications::Inbox,
     notification_requests: Option<channel::SyncSender<crate::notifications::bus::Request>>,
+    xwayland: Option<xwayland::XWayland>,
     pub(super) checkpoints: Option<crate::session::store::Writer>,
     pub(super) lease: Option<crate::session::Lease>,
     pub(super) automatic_session: bool,
@@ -168,6 +172,12 @@ pub(crate) struct State {
     window_fade: Option<WindowFade>,
     /// Most recent pointer position in output logical coordinates.
     pointer_location: Option<(f64, f64)>,
+    /// Whether hovering a different pane changes focus.
+    hover_focus_enabled: bool,
+    /// Milliseconds the pointer must remain over a pane before focus changes.
+    hover_focus_delay_ms: u64,
+    /// Pane waiting for the hover delay to expire.
+    pending_hover: Option<hover_focus::PendingHover>,
     /// Only direct outputs draw a software cursor and own libinput devices.
     tty_pointer: Option<PointerReload>,
     cursor_image: smithay::input::pointer::CursorImageStatus,
@@ -203,10 +213,13 @@ pub(crate) struct State {
     splash_picker: Option<PaneId>,
     /// Keys forwarded to the Wayland seat, awaiting their matching releases.
     forwarded_keys: HashSet<smithay::backend::input::Keycode>,
+    compose: compose::Compose,
     /// Shell key currently repeating while it remains held.
     shell_key_repeat: Option<ShellKeyRepeat>,
     /// XKB layout of the current keymap, as set in the config.
     keyboard_layout: String,
+    /// XKB options of the current keymap, as set in the config.
+    keyboard_options: String,
     /// Delay before a held shell key starts repeating.
     keyboard_repeat_delay: Duration,
     /// Repeated shell key events per second; zero disables repetition.
@@ -295,6 +308,9 @@ impl WindowFade {
     }
 }
 
+type TabPaneBounds = ((i32, i32), Size<i32, Logical>);
+type TabTransitionWindow = (WlSurface, TabPaneBounds, bool);
+
 struct TabTransition {
     clock: Animation,
     direction: isize,
@@ -302,7 +318,7 @@ struct TabTransition {
     font_layers: Vec<super::renderer::FontLayer>,
     cell_pixels: (usize, usize),
     source_size: (f64, f64),
-    windows: Vec<(WlSurface, ((i32, i32), Size<i32, Logical>), bool)>,
+    windows: Vec<TabTransitionWindow>,
 }
 
 struct Splash {
@@ -311,6 +327,14 @@ struct Splash {
     last_frame: Instant,
     logo_step: u8,
     star_tick: u8,
+}
+
+fn xkb_config(keyboard: &crate::config::KeyboardConfig) -> XkbConfig<'_> {
+    XkbConfig {
+        layout: &keyboard.layout,
+        options: (!keyboard.options.is_empty()).then(|| keyboard.options.clone()),
+        ..Default::default()
+    }
 }
 
 /// Creates Wayland globals and routes output, input, and shell events.
@@ -364,10 +388,7 @@ impl State {
         let mut seat_state = SeatState::new();
         let mut seat = seat_state.new_wl_seat(&display_handle, "ratspace");
         seat.add_keyboard(
-            XkbConfig {
-                layout: &config.keyboard.layout,
-                ..Default::default()
-            },
+            xkb_config(&config.keyboard),
             config.keyboard.repeat_delay,
             config.keyboard.repeat_rate,
         )
@@ -423,6 +444,8 @@ impl State {
                 headless,
                 signal,
                 display: socket_name,
+                x11_display: None,
+                activation: None,
                 environment: config.env.clone(),
             },
             display_handle,
@@ -459,6 +482,7 @@ impl State {
             api: api::WorkspaceApi::default(),
             inbox: crate::notifications::Inbox::new(config.notifications),
             notification_requests: None,
+            xwayland: None,
             checkpoints: None,
             lease: None,
             automatic_session: false,
@@ -469,6 +493,9 @@ impl State {
             terminal_visible_panes: HashSet::new(),
             window_fade: None,
             pointer_location: None,
+            hover_focus_enabled: config.pointer.hover_focus,
+            hover_focus_delay_ms: config.pointer.hover_focus_delay_ms,
+            pending_hover: None,
             tty_pointer: None,
             cursor_image: smithay::input::pointer::CursorImageStatus::default_named(),
             touchpad_scroll_speed: config.pointer.touchpad_scroll_speed,
@@ -495,8 +522,10 @@ impl State {
             splash: None,
             splash_picker: None,
             forwarded_keys: HashSet::new(),
+            compose: compose::Compose::new(),
             shell_key_repeat: None,
             keyboard_layout: config.keyboard.layout.clone(),
+            keyboard_options: config.keyboard.options.clone(),
             keyboard_repeat_delay: Duration::from_millis(config.keyboard.repeat_delay.max(0) as u64),
             keyboard_repeat_rate: config.keyboard.repeat_rate.max(0),
             redraw_requester: None,

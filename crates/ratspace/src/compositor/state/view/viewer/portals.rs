@@ -27,6 +27,10 @@ impl State {
         let Some(display) = peer.as_pathname().and_then(display_path) else {
             return;
         };
+        let x11 = peer
+            .as_pathname()
+            .and_then(x11_display)
+            .or_else(|| self.host.environment.get("DISPLAY").cloned());
 
         // Service activation can take seconds. Serialize rapid session switches
         // off the render thread and skip any that have already been superseded.
@@ -38,7 +42,7 @@ impl State {
             .spawn(move || {
                 let _guard = UPDATE.lock().unwrap_or_else(|e| e.into_inner());
                 if LATEST.load(Ordering::Relaxed) == ticket {
-                    publish(&display);
+                    publish(&display, x11.as_deref());
                 }
             });
     }
@@ -51,7 +55,14 @@ fn display_path(peer: &Path) -> Option<PathBuf> {
     Some(peer.with_file_name(format!("wl-{nonce}")))
 }
 
-fn publish(display: &Path) {
+fn x11_display(peer: &Path) -> Option<String> {
+    let nonce = peer.file_name()?.to_str()?.strip_prefix("ui-")?;
+    let raw = fs::read_to_string(peer.with_file_name(format!("x11-{nonce}"))).ok()?;
+    let display = raw.trim();
+    (!display.is_empty()).then(|| display.to_owned())
+}
+
+fn publish(display: &Path, x11: Option<&str>) {
     let runtime = env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     let systemd = runtime
         .as_ref()
@@ -73,6 +84,7 @@ fn publish(display: &Path) {
     if let Some(exe) = &capture {
         command.env("RATSPACE_PICKER", exe).arg("RATSPACE_PICKER");
     }
+    publish_x11(&mut command, x11);
     let status = command
         .env("WAYLAND_DISPLAY", display)
         .env("XDG_CURRENT_DESKTOP", "ratspace")
@@ -88,6 +100,14 @@ fn publish(display: &Path) {
             refresh_backend(display, FRONTEND);
         }
     }
+}
+
+fn publish_x11(command: &mut Command, display: Option<&str>) {
+    // D-Bus activation has no unset operation. An empty value prevents new
+    // clients from connecting to the previous session's X server.
+    command
+        .env("DISPLAY", display.unwrap_or_default())
+        .arg("DISPLAY");
 }
 
 const FRONTEND: &str = "xdg-desktop-portal.service";
@@ -164,6 +184,22 @@ fn needs_rebind(environ: &[u8], display: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn switching_to_a_wayland_only_session_clears_the_activation_display() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("x11-a"), ":12\n").unwrap();
+        for (peer, expected) in [("ui-a", ":12"), ("ui-b", "")] {
+            let mut command = Command::new("dbus-update-activation-environment");
+            let display = x11_display(&dir.path().join(peer));
+            publish_x11(&mut command, display.as_deref());
+            assert_eq!(command.get_args().next(), Some("DISPLAY".as_ref()));
+            assert_eq!(
+                command.get_envs().next(),
+                Some(("DISPLAY".as_ref(), Some(expected.as_ref())))
+            );
+        }
+    }
 
     #[test]
     fn only_reload_missing_desktop_routes() {

@@ -1,6 +1,8 @@
 //! Resources shared by every process launched in a workspace.
 use smithay::reexports::calloop::ping::Ping;
+use smithay::wayland::xdg_activation::XdgActivationState;
 use std::{
+    cell::RefCell,
     collections::HashMap,
     ffi::OsString,
     process::{Command, Stdio},
@@ -10,6 +12,8 @@ use std::{
 pub(crate) struct PaneHost {
     pub headless: bool,
     pub display: OsString,
+    pub x11_display: Option<String>,
+    pub activation: Option<RefCell<XdgActivationState>>,
     pub environment: HashMap<String, String>,
     pub signal: Ping,
 }
@@ -18,6 +22,30 @@ impl PaneHost {
     pub(super) fn set_pane_env(&self, command: &mut Command, id: super::PaneId) {
         self.set_workspace_env(command);
         command.env("RATSPACE_PANE", id.external());
+        if let Some(token) = self.launch_token(id) {
+            command.env("XDG_ACTIVATION_TOKEN", token);
+        }
+    }
+
+    /// The satellite forwards the first X11 window's activation token from
+    /// /proc. Reuse one opaque placement hint across a pane's child processes.
+    pub(crate) fn launch_token(&self, id: super::PaneId) -> Option<String> {
+        let activation = self.activation.as_ref()?;
+        if self.environment.contains_key("DISPLAY")
+            || self.environment.contains_key("XDG_ACTIVATION_TOKEN")
+        {
+            return None;
+        }
+        let mut state = activation.borrow_mut();
+        if let Some((token, _)) = state
+            .tokens()
+            .find(|(_, data)| data.user_data.get::<super::PaneId>() == Some(&id))
+        {
+            return Some(token.to_string());
+        }
+        let (token, data) = state.create_external_token(None);
+        data.user_data.insert_if_missing(|| id);
+        Some(token.to_string())
     }
 
     fn set_workspace_env(&self, command: &mut Command) {
@@ -26,8 +54,12 @@ impl PaneHost {
             .env_remove("WAYLAND_SOCKET")
             .env("WAYLAND_DISPLAY", &self.display)
             .env_remove("RATSPACE_PANE");
-        if self.headless {
-            command.env_remove("DISPLAY");
+        if !self.environment.contains_key("DISPLAY") {
+            if let Some(x11) = &self.x11_display {
+                command.env("DISPLAY", x11);
+            } else if self.headless {
+                command.env_remove("DISPLAY");
+            }
         }
     }
 

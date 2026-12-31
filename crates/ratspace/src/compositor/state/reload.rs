@@ -4,7 +4,7 @@ use super::{Config, PaneStyle, State, TerminalRenderer, bar, compositor_input};
 use crate::notifications::appearance::Kind;
 use crate::output::wallpaper::Wallpaper;
 use anyhow::{Context, Result};
-use smithay::{input::keyboard::XkbConfig, reexports::calloop::LoopHandle};
+use smithay::reexports::calloop::LoopHandle;
 use std::time::Duration;
 
 /// Prepare fallible file I/O on the API worker before changing the live desktop.
@@ -65,18 +65,22 @@ impl State {
         } else {
             None
         };
-        if config.keyboard.layout != self.keyboard_layout
-            && let Some(keyboard) = self.seat.get_keyboard()
-        {
-            let xkb = XkbConfig {
-                layout: &config.keyboard.layout,
-                ..Default::default()
-            };
+        // A new keymap resets Caps Lock, so skip it on unrelated edits.
+        let keyboard_changed = config.keyboard.layout != self.keyboard_layout
+            || config.keyboard.options != self.keyboard_options;
+        if keyboard_changed && let Some(keyboard) = self.seat.get_keyboard() {
             let locks = keyboard.modifier_state();
             keyboard
-                .set_xkb_config(self, xkb)
-                .with_context(|| format!("load keyboard layout {:?}", config.keyboard.layout))?;
+                .set_xkb_config(self, super::xkb_config(&config.keyboard))
+                .with_context(|| {
+                    format!(
+                        "load keyboard layout {:?} with options {:?}",
+                        config.keyboard.layout, config.keyboard.options
+                    )
+                })?;
+            self.compose.reset();
             self.keyboard_layout = config.keyboard.layout;
+            self.keyboard_options = config.keyboard.options;
             // A new keymap resets the locks, but the viewer and its LEDs keep theirs.
             let mut mods = keyboard.modifier_state();
             mods.caps_lock = locks.caps_lock;
@@ -113,6 +117,15 @@ impl State {
         self.detach_on_close = config.compositor.detach_on_close;
         self.bindings = bindings;
         self.touchpad_scroll_speed = config.pointer.touchpad_scroll_speed;
+        let hover_focus = config.pointer.hover_focus;
+        if !hover_focus {
+            self.pending_hover = None;
+        } else if let Some(pending) = &mut self.pending_hover {
+            pending.deadline =
+                pending.entered_at + Duration::from_millis(config.pointer.hover_focus_delay_ms);
+        }
+        self.hover_focus_enabled = hover_focus;
+        self.hover_focus_delay_ms = config.pointer.hover_focus_delay_ms;
         self.cast.set_pointer(&config.pointer);
         self.terminal_scroll = Default::default();
         self.shell_key_repeat = None;

@@ -8,7 +8,7 @@ use smithay::backend::input::{
 use super::State;
 
 impl State {
-    fn status_hit(&self, point: (f64, f64)) -> Option<(usize, f64, f64, f64, f64)> {
+    pub(super) fn status_hit(&self, point: (f64, f64)) -> Option<(usize, f64, f64, f64, f64)> {
         let (_, (width, height), _, opacity) = self.status_overlay()?;
         let scale = self.output.as_ref()?.current_scale().fractional_scale();
         let left = f64::from(self.output_size.0) - width as f64;

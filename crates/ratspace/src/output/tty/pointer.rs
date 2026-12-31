@@ -1,7 +1,10 @@
 //! Cursor theme and libinput settings belong to the physical output.
-use crate::{config::PointerConfig, output::cursor::Cursors};
+use crate::{
+    config::{AccelerationProfile, PointerConfig},
+    output::cursor::Cursors,
+};
 use anyhow::Result;
-use smithay::reexports::input::{Device, DeviceCapability, ScrollMethod};
+use smithay::reexports::input::{AccelProfile, Device, DeviceCapability, ScrollMethod};
 
 pub(super) struct Pointer {
     pub(super) cursors: Cursors,
@@ -60,6 +63,12 @@ fn apply_speed(device: &mut Device, config: &PointerConfig) {
         || device
             .config_scroll_methods()
             .contains(&ScrollMethod::TwoFinger);
+    if !touchpad {
+        let _ = device.config_accel_set_profile(match config.mouse_acceleration_profile {
+            AccelerationProfile::Adaptive => AccelProfile::Adaptive,
+            AccelerationProfile::Flat => AccelProfile::Flat,
+        });
+    }
     let _ = device.config_accel_set_speed(if touchpad {
         config.touchpad_acceleration
     } else {

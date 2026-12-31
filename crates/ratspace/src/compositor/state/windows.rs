@@ -285,7 +285,7 @@ impl State {
                 continue;
             };
             let window_fade = (!previous_tab)
-                .then(|| self.window_fade.as_ref())
+                .then_some(self.window_fade.as_ref())
                 .flatten()
                 .filter(|animation| animation.surface == surface)
                 .map(|animation| 1.0 - animation.amount());

@@ -203,6 +203,12 @@ impl State {
         Ok(())
     }
 
+    pub(in crate::compositor::state) fn request_host_png(&self, fd: impl AsFd) {
+        if let Some(peer) = &self.attachment {
+            let _ = wire::send(&peer.socket, &Reply::ReadHostPng, Some(fd.as_fd()));
+        }
+    }
+
     fn is_viewer(&self, peer: &Arc<UnixStream>) -> bool {
         self.attachment
             .as_ref()
@@ -226,10 +232,14 @@ impl State {
                 tty,
                 render_node,
                 refresh_mhz,
+                clipboard_offers,
             } => {
                 shared::check_size(width, height)?;
                 ensure!(width >= 320 && height >= 200, "viewer resolution too small");
                 ensure!((0.5..=8.).contains(&scale), "invalid display scale");
+                if clipboard_offers && !tty {
+                    wire::send(&attachment.socket, &Reply::ClipboardOffers, None)?;
+                }
                 if attachment.surface.is_none() {
                     attachment.render_node = render_node;
                 }
@@ -278,6 +288,7 @@ impl State {
                     self.render_view(&output)?;
                 }
             }
+            Request::HostSelection { png, text } => self.offer_host_selection(png, text),
             Request::Clipboard => {
                 let peer = Arc::downgrade(&attachment.socket);
                 self.install_viewer_clipboard(peer)

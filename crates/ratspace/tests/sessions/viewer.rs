@@ -3,6 +3,8 @@
 mod cast;
 #[path = "viewer/notifications.rs"]
 mod notifications;
+#[path = "viewer/xwayland.rs"]
+mod xwayland;
 use super::{Home, client, until};
 use ratspace_component::workspace::request;
 use rustix::net::{
@@ -155,12 +157,27 @@ fn clipboard_history_is_saved_to_disk_only_when_configured() {
     home.run(&["open", "saved"]);
     assert!(on_disk.exists());
 
-    let journal = on_disk.with_extension("db-journal");
-    std::fs::write(&journal, "").unwrap();
+    // A temporary session must leave another session's active transaction intact.
+    let saved = rusqlite::Connection::open(&on_disk).unwrap();
+    saved
+        .execute_batch(
+            "BEGIN IMMEDIATE; INSERT INTO entries (text, lines, position) VALUES ('saved', 1, 1)",
+        )
+        .unwrap();
     home.config("clipboard.persist = false");
     home.run(&["open", "unsaved"]);
-    assert!(!on_disk.exists());
-    assert!(!journal.exists());
+    saved.execute_batch("COMMIT").unwrap();
+
+    let count = |path| {
+        rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap()
+            .query_row("SELECT count(*) FROM entries", [], |row| {
+                row.get::<_, i64>(0)
+            })
+            .unwrap()
+    };
+    assert_eq!(count(on_disk), 1);
+    assert_eq!(count(home.0.path().join("ratspace/clipboard.db")), 0);
 }
 
 #[test]
@@ -1582,6 +1599,117 @@ fn closing_float_releases_its_shell_before_the_last_frame_fades() {
 }
 
 #[test]
+fn hover_focus_changes_after_delay_only_when_enabled() {
+    let home = Home::new();
+    let base = "compositor.animations.enabled = false\nbar.command = []";
+    home.config(&format!(
+        "{base}\npointer.hover_focus = false\npointer.hover_focus_delay_ms = 400"
+    ));
+    let info = home.run(&["open", "work", "--size", "800x480"]);
+    let peer = Viewer::attach(&info);
+    let focused = |id: &str| home.run(&["pane", "inspect", id])["focused"] == true;
+    peer.shortcut(57, false); // N
+    until(|| focused("pane-2"));
+    let motion = |x: f64, y: f64| {
+        peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[x,y]}}}));
+    };
+    let center = |id: &str| {
+        let panes = home.run(&["pane", "list"]);
+        let panes = panes.as_array().unwrap();
+        let pane = panes.iter().find(|pane| pane["id"] == id).unwrap();
+        let value = |pane: &Value, key: &str| pane["geometry"][key].as_f64().unwrap();
+        let cols = panes
+            .iter()
+            .map(|pane| value(pane, "x") + value(pane, "width"))
+            .fold(0.0, f64::max);
+        let rows = panes
+            .iter()
+            .map(|pane| value(pane, "y") + value(pane, "height"))
+            .fold(0.0, f64::max);
+        (
+            (value(pane, "x") + value(pane, "width") / 2.0) / cols,
+            (value(pane, "y") + value(pane, "height") / 2.0) / rows,
+        )
+    };
+    let (one_x, one_y) = center("pane-1");
+    let (two_x, two_y) = center("pane-2");
+
+    // Off by default: hovering does not change focus.
+    motion(one_x, one_y);
+    std::thread::sleep(Duration::from_millis(450));
+    assert!(focused("pane-2"), "hover focus changed while disabled");
+
+    // Enabled with a delay: focus waits, then follows the pointer.
+    home.config(&format!(
+        "{base}\npointer.hover_focus = true\npointer.hover_focus_delay_ms = 400"
+    ));
+    home.run(&["reload"]);
+    motion(two_x, two_y);
+    motion(one_x, one_y);
+    std::thread::sleep(Duration::from_millis(100));
+    assert!(focused("pane-2"), "focus changed before the delay");
+    until(|| focused("pane-1"));
+
+    // Leaving before expiry cancels the pending focus change.
+    motion(two_x, two_y);
+    until(|| focused("pane-2"));
+    motion(one_x, one_y);
+    std::thread::sleep(Duration::from_millis(50));
+    motion(two_x, two_y);
+    std::thread::sleep(Duration::from_millis(450));
+    assert!(focused("pane-2"), "pending hover focus was not cancelled");
+
+    // Disabling on reload cancels a pending focus change.
+    motion(one_x, one_y);
+    home.config(&format!(
+        "{base}\npointer.hover_focus = false\npointer.hover_focus_delay_ms = 400"
+    ));
+    home.run(&["reload"]);
+    std::thread::sleep(Duration::from_millis(450));
+    assert!(
+        focused("pane-2"),
+        "reload did not cancel pending hover focus"
+    );
+}
+
+#[test]
+fn hover_focus_in_space_selects_without_raising() {
+    let home = Home::new();
+    home.config(
+        "compositor.animations.enabled = false\nbar.command = []\n\
+         pointer.hover_focus = true\npointer.hover_focus_delay_ms = 0",
+    );
+    let info = home.run(&["open", "work", "--size", "800x480"]);
+    let peer = Viewer::attach(&info);
+    let focused = |id: &str| home.run(&["pane", "inspect", id])["focused"] == true;
+    peer.shortcut(57, false); // N
+    until(|| focused("pane-2"));
+    home.run(&["mode", "space", "--fit"]);
+    let snapshot = || home.run(&["workspace", "snapshot"]);
+    until(|| snapshot()["mode"] == "space");
+    let layers = |snapshot: &Value| {
+        let mut layers: Vec<_> = snapshot["panes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|pane| {
+                Some((
+                    pane["id"].as_str()?.to_owned(),
+                    pane["space"]["z"].as_u64()?,
+                ))
+            })
+            .collect();
+        layers.sort_unstable();
+        layers
+    };
+    let before = layers(&snapshot());
+    peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.2,0.5]}}}));
+    until(|| focused("pane-1"));
+    until(|| home.run(&["pane", "inspect", "pane-1"])["space"]["selected"] == true);
+    assert_eq!(layers(&snapshot()), before, "hover focus reordered panes");
+}
+
+#[test]
 fn a_floating_terminal_owns_clicks_over_a_wayland_window() {
     let home = Home::new();
     home.config("compositor.animations.enabled = false");
@@ -2447,7 +2575,7 @@ fn only_the_focused_terminal_can_replace_the_clipboard_with_osc52() {
         home.run(&["capture", "-b", "pane-2"])["text"]
             .as_str()
             .unwrap()
-            .trim_end()
+            .replace('\n', "")
             .ends_with("focused")
     });
 }
@@ -3255,4 +3383,386 @@ fn fullscreen_terminal_refits_the_pty_and_restores_it_on_focus_change() {
     peer.shortcut(43, false); // Super+H
     until(|| home.run(&["pane", "inspect", "pane-1"])["focused"] == true);
     assert_eq!(size(), original);
+}
+
+#[test]
+fn space_super_right_drag_resizes_windows() {
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false\nbar.command = []");
+    let info = home.run(&["open", "work", "--size", "1280x720"]);
+    client::exercise_with_buffer(
+        UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+        (800, 480),
+        |_| {
+            let peer = Viewer::attach(&info);
+            home.run(&["mode", "space"]);
+            let space_size = |id: &str| {
+                let s = home.run(&["pane", "inspect", id])["space"].clone();
+                (s["width"].as_u64().unwrap(), s["height"].as_u64().unwrap())
+            };
+            let motion = |x: f64, y: f64| {
+                peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[x,y]}}}));
+            };
+            let right = |pressed: bool| {
+                peer.send(
+                    json!({"Pointer":{"Button":{"time":2,"data":{"code":273,"pressed":pressed}}}}),
+                );
+            };
+            let initial = space_size("pane-1");
+            // Right-dragging without Super must not resize the window.
+            motion(0.5, 0.5);
+            right(true);
+            motion(0.65, 0.65);
+            right(false);
+            assert_eq!(space_size("pane-1"), initial);
+
+            // Holding Super and right-dragging from the middle shrinks then grows the app.
+            peer.key(SUPER_L, true);
+            motion(0.5, 0.5);
+            right(true);
+            motion(0.35, 0.35);
+            right(false);
+            peer.key(SUPER_L, false);
+            until(|| {
+                let (w, h) = space_size("pane-1");
+                w < initial.0 && h < initial.1
+            });
+            let shrunk = space_size("pane-1");
+
+            peer.key(SUPER_L, true);
+            motion(0.5, 0.5);
+            right(true);
+            motion(0.65, 0.65);
+            right(false);
+            peer.key(SUPER_L, false);
+            until(|| {
+                let (w, h) = space_size("pane-1");
+                w > shrunk.0 && h > shrunk.1
+            });
+            home.run(&["close", "pane-1"]);
+        },
+    );
+
+    // Terminal panes (without a Wayland app) resize the same way.
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false\nbar.command = []");
+    let info = home.run(&["open", "term", "--size", "800x480"]);
+    let peer = Viewer::attach(&info);
+    home.run(&["mode", "space"]);
+    let space_size = || {
+        let s = home.run(&["pane", "inspect", "pane-1"])["space"].clone();
+        (s["width"].as_u64().unwrap(), s["height"].as_u64().unwrap())
+    };
+    let initial = space_size();
+    peer.key(SUPER_L, true);
+    peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[0.5,0.5]}}}));
+    peer.send(json!({"Pointer":{"Button":{"time":2,"data":{"code":273,"pressed":true}}}}));
+    peer.send(json!({"Pointer":{"Motion":{"time":3,"data":[0.35,0.35]}}}));
+    peer.send(json!({"Pointer":{"Button":{"time":4,"data":{"code":273,"pressed":false}}}}));
+    peer.key(SUPER_L, false);
+    until(|| {
+        let (w, h) = space_size();
+        w < initial.0 && h < initial.1
+    });
+}
+
+#[test]
+fn space_wire_drop_launches_components_and_mouse_selects_then_launches() {
+    use std::os::unix::fs::FileExt;
+    let home = Home::new();
+    home.config("compositor.animations.enabled = false\nbar.command = []");
+    let info = home.run(&["open", "work", "--size", "1280x720"]);
+    client::exercise_with_buffer(
+        UnixStream::connect(info["wayland_display"].as_str().unwrap()).unwrap(),
+        (800, 480),
+        |_| {
+            let peer = Viewer::connect(&info);
+            assert_eq!(peer.receive().0, json!({"Hello":1}));
+            peer.send(json!({"Resize":{"width":800,"height":480,"scale":1.0}}));
+            let (_, file) = peer.receive();
+            let file = file.unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(10);
+            let frame = || {
+                peer.send(json!("Ready"));
+                loop {
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "timed out waiting for picker frame"
+                    );
+                    let msg = peer.receive().0;
+                    if msg["Frame"].is_object() {
+                        break;
+                    }
+                }
+                let mut bytes = vec![0; 800 * 480 * 4];
+                file.read_exact_at(&mut bytes, 0).unwrap();
+                bytes
+            };
+            home.run(&["mode", "space"]);
+            let motion = |x: f64, y: f64| {
+                peer.send(json!({"Pointer":{"Motion":{"time":1,"data":[x,y]}}}));
+            };
+            let button = |code: u32, pressed: bool| {
+                peer.send(
+                    json!({"Pointer":{"Button":{"time":2,"data":{"code":code,"pressed":pressed}}}}),
+                );
+            };
+            // Shrink pane-1 so there is ample empty space to its right for the wire drop.
+            let initial_w = home.run(&["pane", "inspect", "pane-1"])["space"]["width"]
+                .as_u64()
+                .unwrap();
+            peer.key(SUPER_L, true);
+            motion(0.5, 0.5);
+            button(273, true);
+            motion(0.25, 0.5);
+            button(273, false);
+            peer.key(SUPER_L, false);
+            until(|| {
+                home.run(&["pane", "inspect", "pane-1"])["space"]["width"]
+                    .as_u64()
+                    .unwrap()
+                    < initial_w
+            });
+
+            // Locate the rightmost app pixel on the center scanline to hit the right handle.
+            let pixels = frame();
+            let sky = &pixels[0..4];
+            let right_edge = (400..800)
+                .rev()
+                .find(|&x| {
+                    let i = (240 * 800 + x) * 4;
+                    &pixels[i..i + 4] != sky
+                })
+                .expect("app visible in space");
+            let handle_x = (right_edge as f64 + 4.0) / 800.0;
+            let drop_x = (handle_x + 0.08).min(0.95);
+
+            // Drag connection into empty space -> automatically launches Components picker.
+            motion(handle_x, 0.5);
+            button(272, true);
+            motion(drop_x, 0.5);
+            button(272, false);
+            until(|| {
+                home.run(&["pane", "list"])
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["component"] == "picker" && p["component_ready"] == true)
+            });
+            let picker_pane = home
+                .run(&["pane", "list"])
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["component"] == "picker")
+                .unwrap()
+                .clone();
+            let picker_id = picker_pane["id"].as_str().unwrap().to_owned();
+            assert_eq!(picker_pane["source_panes"], json!(["pane-1"]));
+            let app_space = home.run(&["pane", "inspect", "pane-1"])["space"].clone();
+            assert!(
+                picker_pane["space"]["x"].as_f64().unwrap()
+                    >= app_space["x"].as_f64().unwrap() + app_space["width"].as_f64().unwrap()
+            );
+
+            // Click an unselected item (item 1) directly in Space mode -> selects without launching.
+            let text = home.run(&["component", "inspect", &picker_id])["text"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let second_component = text
+                .lines()
+                .nth(2)
+                .unwrap()
+                .split_whitespace()
+                .next()
+                .unwrap()
+                .to_owned();
+            // Find the bottom-most full-width SELECTED row (excluding the pane header strip).
+            let selected_row = |pixels: &[u8]| {
+                let mut rows: Vec<(usize, usize, usize)> = Vec::new();
+                for y in 0..480 {
+                    let mut x0 = usize::MAX;
+                    let mut x1 = 0;
+                    let mut count = 0;
+                    for x in 0..800 {
+                        let i = (y * 800 + x) * 4;
+                        let p = &pixels[i..i + 3];
+                        if p == [41, 58, 79] || p == [79, 58, 41] {
+                            x0 = x0.min(x);
+                            x1 = x1.max(x);
+                            count += 1;
+                        }
+                    }
+                    if count > 100 {
+                        rows.push((y, x0, x1));
+                    }
+                }
+                let &(y1, mut x0, mut x1) = rows.last()?;
+                let mut y0 = y1;
+                for &(y, lx0, lx1) in rows.iter().rev().skip(1) {
+                    if y + 1 == y0 {
+                        y0 = y;
+                        x0 = x0.min(lx0);
+                        x1 = x1.max(lx1);
+                    } else {
+                        break;
+                    }
+                }
+                Some((x0, y0, x1, y1))
+            };
+            let (sx0, sy0, sx1, sy1) = loop {
+                if let Some(band) = selected_row(&frame()) {
+                    break band;
+                }
+            };
+            let row_h = (sy1 - sy0 + 1).max(1);
+            let click_x = ((sx0 + sx1) / 2) as f64 / 800.0;
+            let click_y = (sy1 + 1 + row_h / 2) as f64 / 480.0;
+            // Hold the button briefly before releasing (matching real human click timing).
+            motion(click_x, click_y);
+            button(272, true);
+            std::thread::sleep(Duration::from_millis(30));
+            button(272, false);
+            // Selection moved down to item 1 without launching.
+            let (_, next_y0, _, _) = loop {
+                if let Some(band) = selected_row(&frame())
+                    && band.1 > sy0
+                {
+                    break band;
+                }
+            };
+            assert!(next_y0 > sy0);
+            assert_eq!(
+                home.run(&["pane", "inspect", &picker_id])["component"],
+                "picker"
+            );
+            // Clicking the now-selected item (even while holding down briefly) launches on release.
+            motion(click_x, click_y);
+            button(272, true);
+            std::thread::sleep(Duration::from_millis(30));
+            button(272, false);
+            until(|| home.run(&["pane", "inspect", &picker_id])["component"] == second_component);
+            assert_eq!(
+                home.run(&["pane", "inspect", &picker_id])["source_panes"],
+                json!(["pane-1"])
+            );
+
+            // With a component already connected to pane-1, dragging a wire into empty space
+            // must not open another Components picker.
+            home.run(&["mode", "multiplexer"]);
+            home.run(&["pane", "focus", "pane-1"]);
+            home.run(&["mode", "space"]);
+            let pixels = frame();
+            let sky = &pixels[0..4];
+            let left_edge = (0..400)
+                .find(|&x| {
+                    let i = (240 * 800 + x) * 4;
+                    &pixels[i..i + 4] != sky
+                })
+                .expect("app visible in space");
+            let left_handle = (left_edge as f64 - 4.0).max(1.0) / 800.0;
+            motion(left_handle, 0.5);
+            button(272, true);
+            motion((left_handle - 0.08).max(0.01), 0.5);
+            button(272, false);
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(home.run(&["pane", "list"]).as_array().unwrap().len(), 2);
+            assert!(
+                !home
+                    .run(&["pane", "list"])
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|p| p["component"] == "picker")
+            );
+            home.run(&["close", "pane-1"]);
+        },
+    );
+}
+
+#[test]
+fn french_dead_keys_compose_in_the_terminal_and_reset_on_blur() {
+    let home = Home::new();
+    let info = home.run(&["open", "work"]);
+    let viewer = Viewer::attach(&info);
+    home.config("[keyboard]\nlayout = 'fr'\n");
+    home.run(&["-s", "work", "reload"]);
+    let tap = |key| {
+        viewer.key(key, true);
+        viewer.key(key, false);
+    };
+    tap(34); // dead circumflex
+    tap(26); // e
+    viewer.key(50, true);
+    tap(34); // dead diaeresis
+    viewer.key(50, false);
+    tap(26);
+    tap(34);
+    viewer.send(json!({"Focus":false}));
+    viewer.send(json!({"Focus":true}));
+    tap(26);
+    until(|| {
+        home.run(&["-s", "work", "capture", "-b", "pane-1"])["text"]
+            .as_str()
+            .unwrap()
+            .trim_end()
+            .ends_with("êëe")
+    });
+}
+
+#[test]
+#[ignore = "requires EGL software rendering, wl-clipboard and timeout"]
+fn nested_png_clipboard_is_lazy_and_tracks_selection_changes() {
+    use std::process::{Command, Stdio};
+    let home = Home::new();
+    let outer = home.run(&["open", "outer"]);
+    let inner = home.run(&["open", "inner"]);
+    let outer_display = outer["wayland_display"].as_str().unwrap();
+    let mut viewer = home
+        .binary()
+        .env("WAYLAND_DISPLAY", outer_display)
+        .env("LIBGL_ALWAYS_SOFTWARE", "1")
+        .env_remove("SSH_TTY")
+        .args(["attach", "inner"])
+        .spawn()
+        .unwrap();
+    until(|| home.run(&["-s", "outer", "app", "list"])[0]["title"] == "Ratspace");
+
+    let copy = |mime: &str, data: &[u8]| {
+        let mut source = Command::new("wl-copy")
+            .env("WAYLAND_DISPLAY", outer_display)
+            .args(["--foreground", "--type", mime])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        source.stdin.take().unwrap().write_all(data).unwrap();
+        source
+    };
+    let paste = |args: &[&str]| {
+        Command::new("timeout")
+            .env(
+                "WAYLAND_DISPLAY",
+                inner["wayland_display"].as_str().unwrap(),
+            )
+            .args(["2", "wl-paste"])
+            .args(args)
+            .output()
+            .unwrap()
+            .stdout
+    };
+    // Opaque binary bytes must survive without text conversion.
+    let bytes = b"\x89PNG\r\n\x1a\n\x00\xff";
+    let mut image = copy("image/png", bytes);
+    until(|| paste(&["-l"]) == b"image/png\n");
+    assert_eq!(paste(&["--type", "image/png"]), bytes);
+    let mut text = copy("text/plain", b"after");
+    until(|| paste(&["-l"]).starts_with(b"text/plain"));
+    assert_eq!(paste(&["-n"]), b"after");
+    home.run(&["detach", "inner"]);
+    until(|| viewer.try_wait().unwrap().is_some_and(|s| s.success()));
+    for child in [&mut text, &mut image] {
+        let _ = child.kill();
+        child.wait().unwrap();
+    }
 }

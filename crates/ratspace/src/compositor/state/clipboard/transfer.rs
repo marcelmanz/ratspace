@@ -36,8 +36,7 @@ pub(super) enum Destination {
     Host,
     Client(OwnedFd),
     Terminal(PaneId),
-    Capture { export: bool },
-    Share(u64),
+    Capture { export: bool, share: Option<u64> },
 }
 
 enum Job {
@@ -96,7 +95,11 @@ impl Worker {
                                 let _ = host.set_contents(text);
                             }
                         }
-                        Destination::Capture { export } => {
+                        Destination::Capture { export, share } => {
+                            if let Some(generation) = share {
+                                let _ = messages
+                                    .send(Message::Share(generation, Arc::from(text.as_str())));
+                            }
                             if let Some(host) = host.as_mut().filter(|_| export) {
                                 let _ = host.set_contents(text.clone());
                             }
@@ -106,9 +109,6 @@ impl Worker {
                                 eprintln!("ratspace: cannot save clipboard history: {error}");
                                 let _ = messages.send(Message::NotSaved(error.to_string()));
                             }
-                        }
-                        Destination::Share(g) => {
-                            let _ = messages.send(Message::Share(g, text));
                         }
                         Destination::Terminal(id) => {
                             let _ = messages.send(Message::Paste(id, text));
@@ -217,20 +217,31 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let history = History::open(Some(&root.path().join("clipboard.db")), 100).unwrap();
         let history = Arc::new(Mutex::new(history));
-        let (sender, _messages) = channel::channel();
+        let (sender, messages) = channel::channel();
         let (host, exported) = mpsc::channel();
         let worker = Worker::new(sender, Some(history.clone())).unwrap();
         worker.install(Box::new(FakeHost(host)));
         for (text, export) in [("private", false), ("shared", true)] {
             let (reader, writer) = UnixStream::pair().unwrap();
             write_client(writer.into(), text.as_bytes()).unwrap();
-            worker.transfer(Input::Client(reader), Destination::Capture { export });
+            worker.transfer(
+                Input::Client(reader),
+                Destination::Capture {
+                    export,
+                    share: export.then_some(42),
+                },
+            );
         }
         worker.transfer(
             Input::Text("terminal".into()),
-            Destination::Capture { export: true },
+            Destination::Capture {
+                export: true,
+                share: None,
+            },
         );
         drop(worker);
+        assert!(matches!(messages.try_recv(), Ok(Message::Share(42, text)) if &*text == "shared"));
+        assert!(messages.try_recv().is_err());
         let recorded = history.lock().unwrap().list().unwrap();
         let recorded: Vec<_> = recorded.iter().map(|entry| entry.text.as_str()).collect();
         assert_eq!(recorded, ["terminal", "shared", "private"]);

@@ -4,14 +4,13 @@ use super::{Capture, Rect, State};
 use crate::config::PointerConfig;
 use smithay::{
     backend::renderer::{
-        Frame, Renderer,
         element::{
             Element, Kind, RenderElement,
             memory::{MemoryRenderBuffer, MemoryRenderBufferRenderElement},
         },
-        gles::{GlesRenderer, GlesTarget},
+        gles::{GlesFrame, GlesRenderer},
     },
-    utils::{Physical, Size, Transform},
+    utils::{Physical, Size},
 };
 
 #[cfg(feature = "tty")]
@@ -88,13 +87,11 @@ impl State {
 }
 
 impl Sprite {
-    pub(super) fn draw(
+    pub(super) fn element(
         &self,
         renderer: &mut GlesRenderer,
-        dst: &mut GlesTarget<'_>,
-        size: Size<i32, Physical>,
-    ) -> anyhow::Result<()> {
-        let element = MemoryRenderBufferRenderElement::from_buffer(
+    ) -> anyhow::Result<MemoryRenderBufferRenderElement<GlesRenderer>> {
+        Ok(MemoryRenderBufferRenderElement::from_buffer(
             renderer,
             self.rect.loc.to_f64(),
             &self.buffer,
@@ -102,16 +99,21 @@ impl Sprite {
             None,
             None,
             Kind::Cursor,
-        )?;
-        let mut frame = renderer.render(dst, size, Transform::Normal)?;
+        )?)
+    }
+
+    pub(super) fn draw_into(
+        &self,
+        frame: &mut GlesFrame<'_, '_>,
+        element: &MemoryRenderBufferRenderElement<GlesRenderer>,
+    ) -> anyhow::Result<()> {
         element.draw(
-            &mut frame,
+            frame,
             element.src(),
             self.rect,
             &[Rect::from_size(self.rect.size)],
             &[],
         )?;
-        let _ = frame.finish()?;
         Ok(())
     }
 

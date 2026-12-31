@@ -144,7 +144,7 @@ impl Pane {
             command: spec.and_then(|s| s.argv.first().cloned()),
             content: Content::Shell {
                 terminal: Box::new(Terminal::new(cols, rows)?),
-                pty: PtySession::new(cols, rows, host, &id.external(), spec)?,
+                pty: PtySession::new(cols, rows, host, id, spec)?,
                 reaped: false,
             },
             editor: None,

@@ -79,6 +79,11 @@ impl Gpu {
         );
     }
 
+    #[cfg(test)]
+    pub(crate) fn allocate_linear(&mut self, size: (i32, i32)) -> Result<Dmabuf> {
+        self.allocate(size)
+    }
+
     fn allocate(&mut self, (width, height): (i32, i32)) -> Result<Dmabuf> {
         let mut buffer = self
             .allocator

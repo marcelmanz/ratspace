@@ -155,6 +155,11 @@ impl State {
     }
 
     pub(super) fn forget_pane(&mut self, id: PaneId) -> Result<()> {
+        if let Some(activation) = &mut self.host.activation {
+            activation
+                .get_mut()
+                .retain_tokens(|_, data| data.user_data.get::<PaneId>() != Some(&id));
+        }
         self.capture_floating_exit(id);
         // A shell may exit on its own while a drag or selection is in progress.
         self.schedule_save();

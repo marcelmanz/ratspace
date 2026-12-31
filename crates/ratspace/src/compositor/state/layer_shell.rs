@@ -95,10 +95,10 @@ impl State {
             }
         }
         drop(map);
-        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface) {
-            if !popup.is_initial_configure_sent() {
-                let _ = popup.send_configure();
-            }
+        if let Some(PopupKind::Xdg(popup)) = self.popups.find_popup(surface)
+            && !popup.is_initial_configure_sent()
+        {
+            let _ = popup.send_configure();
         }
         if changed_layer {
             self.update_exclusive_layer_focus();
@@ -170,6 +170,7 @@ impl State {
     }
 
     pub(super) fn focus_layer(&mut self, surface: WlSurface) {
+        self.pending_hover = None;
         self.shell_key_repeat = None;
         self.release_popup_grab(Some(&surface));
         self.layer_focus = Some(surface.clone());
@@ -178,6 +179,7 @@ impl State {
     }
 
     pub(super) fn restore_layer_focus(&mut self) {
+        self.pending_hover = None;
         if self.layer_focus.take().is_some() {
             self.release_popup_grab(None);
             let keyboard = self.seat.get_keyboard().expect("keyboard was created");

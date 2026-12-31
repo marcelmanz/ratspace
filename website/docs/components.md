@@ -18,7 +18,7 @@ Press <kbd>Super</kbd>+<kbd>C</kbd>. Browse with the arrows or search with <kbd>
 
 ## Connect panes
 
-In Space (<kbd>Super</kbd>+<kbd>Space</kbd>), drag **⊕** from sender to receiver. Yellow dots show updates. Click **⊖**, then a new pane to reconnect or empty space to disconnect.
+In Space (<kbd>Super</kbd>+<kbd>Space</kbd>), drag **⊕** from sender to receiver. Drag from an unconnected local pane to empty Space to choose a component. Yellow dots show updates. Click **⊖**, then a new pane to reconnect or empty space to disconnect.
 
 </section>
 </div>

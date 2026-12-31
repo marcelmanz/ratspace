@@ -59,14 +59,22 @@ impl State {
 
     // Ctrl+N creates an independent toplevel. Wayland supplies no opener for
     // these, so prefer the focused window on the same client connection.
-    fn window_opener(&self, surface: &WlSurface) -> Option<PaneId> {
+    fn window_opener(
+        &self,
+        surface: &WlSurface,
+        x11: bool,
+        origin: Option<PaneId>,
+    ) -> Option<PaneId> {
         let mux = self.multiplexer.as_ref()?;
         let active = mux.active_pane_id();
+        // Independent X11 clients share a single Wayland connection.
+        let target = origin.unwrap_or(active);
         self.window_panes
             .iter()
             .rev()
             .filter(|(other, id)| {
                 other.id().same_client_as(&surface.id())
+                    && (!x11 || *id == target)
                     && !self.closing_panes.contains(id)
                     && mux.pane(*id).is_some_and(|p| !p.is_dialog())
             })
@@ -153,13 +161,23 @@ impl State {
         let parent = surface
             .parent()
             .and_then(|parent| self.window_pane_id(&parent));
+        let x11 = pid.is_some_and(|p| self.is_xwayland_pid(p));
+        let origin = if x11 {
+            self.x11_origin(&wl_surface)
+        } else {
+            None
+        };
         let opener = if surface.parent().is_none() {
-            self.window_opener(&wl_surface)
+            self.window_opener(&wl_surface, x11, origin)
         } else {
             None
         };
         let owner = if parent.is_none() && opener.is_none() {
-            pid.and_then(|pid| self.pane_for_process(pid))
+            if x11 {
+                origin
+            } else {
+                pid.and_then(|pid| self.pane_for_process(pid))
+            }
         } else {
             None
         };

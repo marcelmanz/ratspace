@@ -95,16 +95,32 @@ For interactive programs, use `ExecPopup` in the multiplexer. Press the shortcut
 { key = "s", with = "alt", action = "ExecPopup", command = ["systemctl-tui"], width = 90, height = 90 },
 ```
 
-## Keyboard layout
+## Keyboard layout and options
 
-Set an XKB layout and run `ratspace reload`. Omit `layout` to use the XKB default.
+Set an XKB layout or options and run `ratspace reload`. Omit them to use the XKB defaults.
 
 ```toml
 [keyboard]
 layout = "fr" # or "de", "us(dvorak)"
+options = "caps:escape" # map Caps Lock to Escape, or e.g. "ctrl:nocaps,compose:ralt"
 ```
 
 Shortcuts use unshifted characters. On AZERTY, rebind the tab shortcuts to the symbols on the number row.
+
+## Mouse and touchpad
+
+Mouse acceleration defaults to `"adaptive"`. Choose `"flat"` for a constant speed. Touchpads always use adaptive acceleration.
+
+To focus a pane by hovering over it, enable `hover_focus` (off by default). Set a delay from 0 to 5000 milliseconds. Zero focuses immediately.
+
+```toml
+[pointer]
+mouse_acceleration = -0.2 # -1.0 to 1.0
+mouse_acceleration_profile = "flat"
+touchpad_acceleration = 0.3
+hover_focus = true
+hover_focus_delay_ms = 250
+```
 
 ## Status bar
 
@@ -120,7 +136,7 @@ font_size = 18.0
 
 ## Clipboard history
 
-The default behavior is to share the history between sessions, and any logout or reboot will delete it.
+Sessions share clipboard history until logout by default.
 
 ```toml
 [clipboard]
@@ -128,8 +144,8 @@ history_entries = 100 # 0 disables the history
 persist = false       # true stores the history unencrypted in ~/.local/state/ratspace/clipboard.db
 ```
 
-Changes to `persist` apply when a session restarts, and turning it off deletes
-the saved history at that point.
+Restart the session after changing `persist`. Turning it off leaves saved entries on disk.
+To clear them first, set `history_entries = 0` with `persist = true` and run `ratspace reload`.
 
 ## Animations
 
@@ -148,3 +164,11 @@ pane_opacity = 0.8
 ```
 
 `pane_opacity` ranges from `0.0` (transparent) to `1.0` (opaque). Relative paths start at the config directory.
+
+## X11 applications
+
+Install `xwayland-satellite` with `-listenfd` support and restart your session. Each session gets its own X11 display, including `ratspace --headless`. XWayland starts when the first X11 app connects.
+
+Apps that pass a launch token open in the pane that started them. Other X11 apps use the focused pane. For GPU acceleration, attach a graphical viewer before starting your first X11 app.
+
+Set `DISPLAY` in `[env]` to use an existing X server instead. Restart the session after changing this setting.

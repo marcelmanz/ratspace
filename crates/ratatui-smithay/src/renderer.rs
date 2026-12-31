@@ -207,31 +207,58 @@ impl RatatuiSmithay {
             let edges = self.edges.row(y);
             let previous_edges = self.previous_edges.row(y);
             let span = &mut spans[usize::from(y)];
+            let mut previous_covered_until = 0u16;
+            let mut covered_until = 0u16;
             for x in 0..cols {
+                let previous = &self.previous_cells[(x, y)];
+                let was_covered = x < previous_covered_until;
+                if !full_redraw && !was_covered && previous.diff_option != CellDiffOption::Skip {
+                    let previous_columns = previous.cell_width().clamp(1, cols - x);
+                    if previous_columns > 1 {
+                        previous_covered_until = x + previous_columns;
+                    }
+                }
+
                 let cell = &cells[(x, y)];
-                let cursor_cell = cursor_changed
-                    && (previous_cursor == Some((x, y))
-                        || cursor == Some((x, y))
-                        || (x + 1 < cols
-                            && cell.cell_width() > 1
-                            && (previous_cursor == Some((x + 1, y))
-                                || cursor == Some((x + 1, y)))));
+                let covered = x < covered_until;
+                let skipped = covered || cell.diff_option == CellDiffOption::Skip;
+                let columns = if skipped {
+                    0
+                } else {
+                    cell.cell_width().clamp(1, cols - x)
+                };
+                if columns > 1 {
+                    covered_until = x + columns;
+                }
+
                 let edge = edges.get(usize::from(x)).copied().flatten();
+                let cursor_cell = cursor_changed
+                    && [previous_cursor, cursor]
+                        .into_iter()
+                        .flatten()
+                        .any(|(cx, cy)| cy == y && cx >= x && cx < x + columns.max(1));
+                let edge_changed = edge != previous_edges.get(usize::from(x)).copied().flatten()
+                    || (columns > 1
+                        && (x + 1..x + columns).any(|cx| {
+                            edges.get(usize::from(cx)).copied().flatten()
+                                != previous_edges.get(usize::from(cx)).copied().flatten()
+                        }));
+                // Trailing columns of a vanished wide glyph keep the old right half
+                // even when their own cell value is still blank.
                 if !full_redraw
                     && !cursor_cell
-                    && self.previous_cells[(x, y)] == *cell
-                    && edge == previous_edges.get(usize::from(x)).copied().flatten()
+                    && !edge_changed
+                    && was_covered == covered
+                    && cell.diff_option != CellDiffOption::AlwaysUpdate
+                    && *previous == *cell
                 {
                     continue;
                 }
 
                 self.previous_cells[(x, y)] = cell.clone();
-                let wide_continuation = x > 0 && cells[(x - 1, y)].cell_width() > 1;
-                if cell.diff_option == CellDiffOption::Skip || wide_continuation {
+                if skipped {
                     continue;
                 }
-
-                let columns = cell.cell_width().clamp(1, cols - x);
                 let (foreground, background) = self.colors.cell_colors(cell);
                 let background = self.background(background);
                 let modifiers = cell.modifier;
@@ -545,5 +572,75 @@ mod tests {
         let cells = Buffer::empty(Rect::new(0, 0, cols, rows));
         renderer.draw(&cells, &[], None).unwrap();
         assert_eq!(renderer.previous_cells.area, cells.area);
+    }
+
+    #[test]
+    fn clearing_or_panning_a_wide_glyph_repaints_its_trailing_cell() {
+        let bg = [17, 24, 39];
+        let chip = [200, 100, 50];
+        let mut renderer = RatatuiSmithay::new(160, 80, 16.0, "monospace", [255; 3], bg).unwrap();
+        let (cols, rows) = renderer.cell_size();
+        let (w, h) = renderer.cell_pixel_size();
+        let area = Rect::new(0, 0, cols, rows);
+        let style = ratatui::style::Style::default()
+            .fg(ratatui::style::Color::Rgb(136, 174, 186))
+            .bg(ratatui::style::Color::Rgb(chip[0], chip[1], chip[2]));
+
+        let cell_all = |renderer: &RatatuiSmithay, col: u16, expected: [u8; 4]| {
+            let mut ok = true;
+            renderer
+                .pixels()
+                .clone()
+                .render()
+                .draw(|bytes| {
+                    let (pixels, _) = bytes.as_chunks::<4>();
+                    let start = usize::from(col) * w;
+                    for row in pixels.as_chunks::<160>().0.iter().take(h) {
+                        if !row[start..start + w].iter().all(|p| *p == expected) {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    Ok::<_, ()>(Vec::new())
+                })
+                .unwrap();
+            ok
+        };
+
+        let clear = [bg[0], bg[1], bg[2], 255];
+
+        // 1. Wide glyph disappears: trailing column 3 must clear even though its cell stays empty.
+        let mut cells = Buffer::empty(area);
+        cells.set_string(2, 0, "📎", style);
+        renderer.draw(&cells, &[0], None).unwrap();
+        assert!(!cell_all(&renderer, 2, clear));
+        assert!(!cell_all(&renderer, 3, clear));
+
+        let empty = Buffer::empty(area);
+        renderer.draw(&empty, &[0], None).unwrap();
+        assert!(cell_all(&renderer, 2, clear));
+        assert!(cell_all(&renderer, 3, clear));
+
+        // 2. Wide glyph pans left by one cell (2..4 -> 1..3): column 3 must clear.
+        renderer.draw(&cells, &[0], None).unwrap();
+        let mut panned_left = Buffer::empty(area);
+        panned_left.set_string(1, 0, "📎", style);
+        renderer.draw(&panned_left, &[0], None).unwrap();
+        assert!(!cell_all(&renderer, 1, clear));
+        assert!(!cell_all(&renderer, 2, clear));
+        assert!(cell_all(&renderer, 3, clear));
+
+        // 3. Adjacent wide glyphs (1..3, 3..5) replaced by one at 2..4: columns 1 and 4 must clear.
+        let mut two = Buffer::empty(area);
+        two.set_string(1, 0, "📎", style);
+        two.set_string(3, 0, "📎", style);
+        renderer.draw(&two, &[0], None).unwrap();
+        assert!(!cell_all(&renderer, 4, clear));
+
+        renderer.draw(&cells, &[0], None).unwrap();
+        assert!(cell_all(&renderer, 1, clear));
+        assert!(!cell_all(&renderer, 2, clear));
+        assert!(!cell_all(&renderer, 3, clear));
+        assert!(cell_all(&renderer, 4, clear));
     }
 }

@@ -7,7 +7,11 @@ use ratspace_component::prelude::*;
 pub(super) use review::{Kind, Review};
 pub(super) use settings::Settings;
 
-pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>> {
+fn ordered_rows(
+    snapshot: &Snapshot,
+    scope: Scope,
+    notices: Vec<crate::notifications::Notification>,
+) -> Vec<Row> {
     let mut rows = Vec::new();
     let mut reports = Vec::new();
     for pane in &snapshot.panes {
@@ -28,11 +32,6 @@ pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>
         }
     }
     let approvals = rows.len();
-    // The host keeps receiving desktop messages even with no component open.
-    let notices = workspace::call("notification.list", &serde_json::json!({}))
-        .ok()
-        .and_then(|v| serde_json::from_value::<Vec<crate::notifications::Notification>>(v).ok())
-        .unwrap_or_default();
     for notice in notices {
         let linked = snapshot
             .panes
@@ -124,6 +123,16 @@ pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>
     }
     // Put actionable items ahead of desktop history, preserving order in each group.
     rows[approvals..approvals + desktop + urgent].rotate_right(urgent);
+    rows
+}
+
+pub(super) fn rows(snapshot: &Snapshot, scope: Scope) -> anyhow::Result<Vec<Row>> {
+    // The host keeps receiving desktop messages even with no component open.
+    let notices = workspace::call("notification.list", &serde_json::json!({}))
+        .ok()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let mut rows = ordered_rows(snapshot, scope, notices);
     // Keep requests and active reports above the bounded, newest-first journal.
     if let Ok(serde_json::Value::Array(entries)) =
         workspace::call("timeline.list", &serde_json::json!({}))
@@ -187,7 +196,7 @@ mod tests {
             ],
             "apps":[{"id":"app-3","pane":"pane-2","frontmost":true,"app_id":"Firefox"}]
         })).unwrap();
-        let rows = rows(&snapshot, Scope::Workspace).unwrap();
+        let rows = ordered_rows(&snapshot, Scope::Workspace, Vec::new());
         assert_eq!(rows[0].target, "app-3");
         assert_eq!(rows[0].label, "Firefox");
         assert!(rows[0].detail.contains("Approve?"));

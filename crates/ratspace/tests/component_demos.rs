@@ -84,11 +84,11 @@ impl Book {
                         && let Some(im) = &new
                     {
                         let mut pixels = im.pixels.to_vec();
-                        for pixel in pixels.chunks_exact_mut(4) {
+                        for pixel in pixels.as_chunks_mut::<4>().0 {
                             let alpha = u16::from(pixel[3]);
-                            if alpha != 0 {
-                                for c in &mut pixel[..3] {
-                                    *c = (u16::from(*c) * 255 / alpha).min(255) as u8;
+                            for c in &mut pixel[..3] {
+                                if let Some(value) = (u16::from(*c) * 255).checked_div(alpha) {
+                                    *c = value.min(255) as u8;
                                 }
                             }
                         }

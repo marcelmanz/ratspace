@@ -161,7 +161,8 @@ fn clean_files(path: &Path) -> Result<()> {
             && (name.starts_with("api-") || name.starts_with("wl-") || name.starts_with("ui-")))
             || (kind.is_file()
                 && (matches!(&*name, "ready" | "pending")
-                    || (name.starts_with("wl-") && name.ends_with(".lock"))))
+                    || (name.starts_with("wl-") && name.ends_with(".lock"))
+                    || name.starts_with("x11-")))
         {
             fs::remove_file(entry.path())?;
         }

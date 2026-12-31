@@ -21,7 +21,7 @@ use smithay::reexports::rustix::{
 
 use crate::{
     config,
-    multiplexer::{OutputSender, PaneHost},
+    multiplexer::{OutputSender, PaneHost, PaneId},
 };
 
 /// Owns the shell PTY and relays its output to the app loop.
@@ -88,7 +88,7 @@ impl PtySession {
         cols: u16,
         rows: u16,
         host: &PaneHost,
-        pane_id: &str,
+        pane_id: PaneId,
         spec: Option<&CommandSpec>,
     ) -> Result<Self> {
         let pty = native_pty_system();
@@ -136,11 +136,18 @@ impl PtySession {
             command.env(name, value);
         }
         command.env_remove("WAYLAND_SOCKET");
-        if host.headless {
-            command.env_remove("DISPLAY");
+        if !host.environment.contains_key("DISPLAY") {
+            if let Some(x11) = &host.x11_display {
+                command.env("DISPLAY", x11);
+            } else if host.headless {
+                command.env_remove("DISPLAY");
+            }
         }
         command.env(config::WAYLAND_DISPLAY, &host.display);
-        command.env("RATSPACE_PANE", pane_id);
+        command.env("RATSPACE_PANE", pane_id.external());
+        if let Some(token) = host.launch_token(pane_id) {
+            command.env("XDG_ACTIVATION_TOKEN", token);
+        }
         let child = pair
             .slave
             .spawn_command(command)

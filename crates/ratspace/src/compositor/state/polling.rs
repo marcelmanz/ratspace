@@ -74,12 +74,12 @@ impl State {
             return Ok(None);
         }
         let now = Instant::now();
+        let mut next = self.poll_hover_focus(now)?;
         let headless = self.detached() || self.viewing_session();
         if headless && self.space.camera_animation.is_some() {
             self.animate_space()?;
         }
         let focused = self.focused_pane_id().filter(|_| self.pane_mode.is_none());
-        let mut next = None;
         let mut more = false;
         let mut changed = !headless
             && self

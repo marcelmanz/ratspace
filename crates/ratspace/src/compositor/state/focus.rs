@@ -142,7 +142,7 @@ impl State {
     }
 
     /// Focus a pane of the active tab and the app it shows, outside Space.
-    fn focus_layout_pane(&mut self, id: PaneId) -> Result<()> {
+    pub(super) fn focus_layout_pane(&mut self, id: PaneId) -> Result<()> {
         let Some(mux) = &self.multiplexer else {
             return Ok(());
         };
@@ -378,7 +378,7 @@ impl State {
                 }
                 // Re-resolve the held key when Shift or a lock changes mid-repeat.
                 let symbol = sym.modified_sym();
-                let key_event = |symbol| {
+                let event_for = |symbol| {
                     let key = compositor_input::crossterm_key(symbol)?;
                     let mut event = crossterm::event::KeyEvent::new(key, held);
                     event.state.set(
@@ -393,7 +393,7 @@ impl State {
                     let event = keyboard.with_pressed_keysyms(|keys| {
                         keys.into_iter()
                             .find(|key| key.raw_code() == repeat.key_code)
-                            .and_then(|key| key_event(key.modified_sym()))
+                            .and_then(|key| event_for(key.modified_sym()))
                     });
                     if let Some(event) = event {
                         repeat.event = event;
@@ -514,7 +514,7 @@ impl State {
                     state.forwarded_keys.insert(key_code);
                     return FilterResult::Forward;
                 }
-                let key_event = key_event(symbol);
+                let key_event = event_for(symbol);
                 let action = key_event.as_ref().and_then(|event| {
                     let binding_sym = sym.raw_latin_sym_or_raw_current_sym()?;
                     let binding_key = compositor_input::crossterm_key(binding_sym)?;
@@ -581,10 +581,19 @@ impl State {
                 }
                 if let Some(action) = action {
                     state.shell_key_repeat = None;
+                    state.compose.reset();
                     binding_action = Some(action);
                     return FilterResult::Intercept(());
                 }
-                if let Some(event) = key_event {
+                let Some(resolved) = state.compose.resolve(symbol) else {
+                    state.shell_key_repeat = None;
+                    return FilterResult::Intercept(());
+                };
+                if let Some(event) = if resolved == symbol {
+                    key_event
+                } else {
+                    event_for(resolved)
+                } {
                     match state.send_pane_key(event) {
                         Ok(Some(pane)) if state.keyboard_repeat_rate > 0 => {
                             state.shell_key_repeat = Some(super::ShellKeyRepeat {
@@ -1073,6 +1082,8 @@ impl State {
 
     /// Moves keyboard focus between a Wayland app and the shell.
     pub(super) fn set_app_focus(&mut self, surface: Option<WlSurface>) {
+        self.pending_hover = None;
+        self.compose.reset();
         self.shell_key_repeat = None;
         let keyboard = self.seat.get_keyboard().expect("keyboard was created");
         let layer = self.exclusive_layer();
